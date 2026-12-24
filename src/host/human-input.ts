@@ -69,6 +69,9 @@ export function randomKeyHoldMs(opts: Partial<HumanInputOptions> = {}): number {
   return Math.round(low + Math.random() * (high - low))
 }
 
+/**
+ * Scale normalized coordinates in [0, 1] to 0-indexed pixel coordinates [0, width - 1] x [0, height - 1].
+ */
 export function scaleNormalizedPoint(
   nx: number,
   ny: number,
@@ -77,8 +80,10 @@ export function scaleNormalizedPoint(
 ): Point2D {
   const clampedX = Math.max(0, Math.min(1, nx))
   const clampedY = Math.max(0, Math.min(1, ny))
+  const maxX = Math.max(0, width - 1)
+  const maxY = Math.max(0, height - 1)
   return {
-    x: Math.round(clampedX * width),
-    y: Math.round(clampedY * height),
+    x: Math.min(maxX, Math.round(clampedX * width)),
+    y: Math.min(maxY, Math.round(clampedY * height)),
   }
 }

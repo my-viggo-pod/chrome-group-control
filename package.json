@@ -8,7 +8,8 @@
   "exports": {
     ".": "./dist/host/index.js",
     "./client": "./dist/client/index.js",
-    "./shared": "./dist/shared/types.js"
+    "./shared": "./dist/shared/types.js",
+    "./schemas": "./dist/shared/schemas.js"
   },
   "dsh": {
     "bundle": true,

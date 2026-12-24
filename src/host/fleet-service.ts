@@ -1,23 +1,31 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import {
-  DEFAULT_HUMAN_INPUT,
-  generateBezierPath,
-  randomKeyHoldMs,
-  scaleNormalizedPoint,
-} from './human-input.js'
+  ApprovalRequiredError,
+  InputDispatcher,
+  type DispatchInputOptions,
+} from './input-dispatcher.js'
+import { LiveStreamLeaseManager } from './live-lease-manager.js'
+import { MCP_TOOLS, type ToolInvoker } from './mcp-tools.js'
+import { SnapshotStore } from './snapshot-store.js'
 import type {
   AnsibleBatchRequest,
+  AnsibleBatchResult,
+  AnsibleHostResult,
   ChromeGroupControlConfig,
+  ClientMetaResponse,
   LinuxNode,
   NodeDispatchResult,
-  NodeRuntimeState,
-  NodeWithState,
+  NodeRuntimeMeta,
+  NodeSnapshotPayload,
+  NodeWithMeta,
   NormalizedInputAction,
   PreviewConfig,
 } from '../shared/types.js'
 
-export interface ToolInvoker {
-  invoke(toolName: string, args: Record<string, unknown>): Promise<unknown>
-}
+const execFileAsync = promisify(execFile)
+
+export { ApprovalRequiredError, type DispatchInputOptions, type ToolInvoker }
 
 export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   defaultMode: 'zero-stream',
@@ -27,72 +35,173 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   liveIdleTimeoutSec: 300,
 }
 
+interface TailscalePeer {
+  HostName?: string
+  DNSName?: string
+  TailscaleIPs?: string[]
+  Tags?: string[]
+}
+
+function normalizeAnsibleHostResults(raw: unknown): AnsibleHostResult[] {
+  if (!raw || typeof raw !== 'object') return []
+  const record = raw as Record<string, unknown>
+
+  if (Array.isArray(record.hosts)) {
+    return record.hosts
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        host: String(item.host ?? item.name ?? 'unknown'),
+        ok: Boolean(item.ok ?? !item.failed),
+        changed: typeof item.changed === 'boolean' ? item.changed : undefined,
+        stdout: typeof item.stdout === 'string' ? item.stdout : undefined,
+        error: typeof item.error === 'string' ? item.error : typeof item.msg === 'string' ? item.msg : undefined,
+      }))
+  }
+
+  const perHostMap = (record.plays ?? record.results ?? record.stats ?? record) as Record<
+    string,
+    unknown
+  >
+  if (perHostMap && typeof perHostMap === 'object' && !Array.isArray(perHostMap)) {
+    const entries: AnsibleHostResult[] = []
+    for (const [host, value] of Object.entries(perHostMap)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const v = value as Record<string, unknown>
+      const failed = Boolean(v.failed) || Number(v.failures ?? 0) > 0 || Number(v.unreachable ?? 0) > 0
+      entries.push({
+        host,
+        ok: typeof v.ok === 'boolean' ? v.ok && !failed : !failed,
+        changed: typeof v.changed === 'boolean' ? v.changed : Number(v.changed ?? 0) > 0 || undefined,
+        stdout: typeof v.stdout === 'string' ? v.stdout : undefined,
+        error: typeof v.msg === 'string' ? v.msg : typeof v.stderr === 'string' ? v.stderr : undefined,
+      })
+    }
+    return entries
+  }
+
+  return []
+}
+
 /**
- * Core orchestration service mounted as `ctx.chromeGroupControl`.
- * Runs in zero-video-stream mode by default (status cards + static WebP snapshots),
- * waking a node's direct Glass QUIC/WebTransport stream strictly on demand.
+ * Core orchestration facade mounted as `ctx.chromeGroupControl`.
+ * Delegates snapshot storage, live-stream lease eviction, and uinput dispatch
+ * to focused collaborators while keeping `/api/cgc/meta` strictly lightweight JSON.
  */
 export class ChromeGroupControlService {
   private readonly previewCfg: PreviewConfig
-  private readonly states = new Map<string, NodeRuntimeState>()
-  private readonly liveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly nodes: LinuxNode[]
+  private readonly states = new Map<string, NodeRuntimeMeta>()
+  private readonly snapshots = new SnapshotStore()
+  private readonly leases: LiveStreamLeaseManager
+  private readonly dispatcher: InputDispatcher
 
   constructor(
     private readonly config: ChromeGroupControlConfig,
     private readonly tools: ToolInvoker,
   ) {
     this.previewCfg = { ...DEFAULT_PREVIEW_CONFIG, ...config.preview }
-    for (const node of config.nodes) {
-      this.states.set(node.id, {
-        nodeId: node.id,
-        status: 'idle',
-        liveStreamActive: false,
-      })
+    this.nodes = config.nodes.map((n) => ({ ...n }))
+    for (const node of this.nodes) {
+      this.states.set(node.id, this.createInitialState(node.id))
     }
+
+    this.leases = new LiveStreamLeaseManager(
+      config.maxActiveDecoders,
+      this.previewCfg.liveIdleTimeoutSec,
+      (expiredNodeId) => {
+        const state = this.getOrInitState(expiredNodeId)
+        state.liveStreamActive = false
+        state.liveWokenAt = undefined
+        if (state.status === 'live') state.status = 'idle'
+      },
+    )
+
+    this.dispatcher = new InputDispatcher(
+      tools,
+      config.humanInput,
+      config.broadcastRequireApproval,
+    )
   }
 
-  listNodes(group?: string): NodeWithState[] {
-    const filtered = group
-      ? this.config.nodes.filter((n) => n.group === group)
-      : this.config.nodes
+  listNodes(group?: string): NodeWithMeta[] {
+    const filtered = group ? this.nodes.filter((n) => n.group === group) : this.nodes
     return filtered.map((node) => ({
       ...node,
-      state: this.getOrInitState(node.id),
+      state: { ...this.getOrInitState(node.id) },
     }))
   }
 
-  getClientMeta() {
+  getClientMeta(): ClientMetaResponse {
     return {
       nodes: this.listNodes(),
-      maxActiveDecoders: this.config.maxActiveDecoders,
+      maxActiveDecoders: this.leases.getEffectiveCap(),
       broadcastRequireApproval: this.config.broadcastRequireApproval,
       preview: this.previewCfg,
     }
   }
 
+  getSnapshotPayload(nodeId: string): NodeSnapshotPayload | undefined {
+    return this.snapshots.get(nodeId)
+  }
+
   /**
-   * Capture a single static WebP/PNG snapshot from a node without starting continuous video streaming.
+   * Refresh fleet inventory from local Tailscale status filtered by `config.tailscaleTag`,
+   * resolving MagicDNS hostnames for SSH and Glass preview endpoints.
+   * Gracefully preserves static configured nodes if `tailscale` CLI is unavailable.
    */
-  async captureSnapshot(nodeId: string): Promise<NodeRuntimeState> {
+  async refreshFleetInventory(): Promise<NodeWithMeta[]> {
+    try {
+      const { stdout } = await execFileAsync('tailscale', ['status', '--json'], {
+        timeout: 5_000,
+      })
+      const parsed = JSON.parse(stdout) as { Peer?: Record<string, TailscalePeer> }
+      const peers = Object.values(parsed.Peer ?? {})
+      const requiredTag = this.config.tailscaleTag
+
+      for (const peer of peers) {
+        if (requiredTag && !peer.Tags?.includes(requiredTag)) continue
+        const magicDns = peer.DNSName?.replace(/\.$/, '')
+        const fallbackIp = peer.TailscaleIPs?.[0]
+        const host = magicDns || fallbackIp
+        if (!host) continue
+
+        const id = peer.HostName || host.split('.')[0]
+        const existing = this.nodes.find((n) => n.id === id || n.tailscaleHost === host)
+        if (existing) {
+          existing.tailscaleHost = host
+          if (!existing.glassUrl) existing.glassUrl = `https://${host}:7443`
+        } else {
+          const discovered: LinuxNode = {
+            id,
+            label: id,
+            tailscaleHost: host,
+            glassUrl: `https://${host}:7443`,
+            width: 1920,
+            height: 1080,
+            group: 'discovered',
+          }
+          this.nodes.push(discovered)
+          this.states.set(discovered.id, this.createInitialState(discovered.id))
+        }
+      }
+    } catch {
+      // Fallback cleanly to configured inventory when Tailscale CLI is absent or offline
+    }
+    return this.listNodes()
+  }
+
+  /**
+   * Capture a single static WebP/PNG snapshot without starting continuous video streaming.
+   * Returns lightweight metadata (never inline base64).
+   */
+  async captureSnapshot(nodeId: string): Promise<NodeRuntimeMeta> {
     const node = this.findNodeOrThrow(nodeId)
     const state = this.getOrInitState(nodeId)
     try {
-      const raw = (await this.tools.invoke('mcp__glass__screenshot', {
-        host: node.tailscaleHost,
-        format: this.previewCfg.snapshotFormat,
-        quality: this.previewCfg.snapshotQuality,
-      })) as { dataUrl?: string; base64?: string } | string
-
-      const dataUrl =
-        typeof raw === 'string'
-          ? raw
-          : raw?.dataUrl ??
-            (raw?.base64
-              ? `data:image/${this.previewCfg.snapshotFormat};base64,${raw.base64}`
-              : undefined)
-
-      state.lastSnapshotDataUrl = dataUrl
-      state.lastSnapshotAt = new Date().toISOString()
+      const result = await this.snapshots.capture(node, this.previewCfg, this.tools)
+      state.lastSnapshotAt = result.capturedAt
+      state.snapshotVersion = result.version
+      state.snapshotUrl = result.snapshotUrl
       state.lastError = undefined
       if (!state.liveStreamActive) state.status = 'idle'
     } catch (err) {
@@ -103,35 +212,30 @@ export class ChromeGroupControlService {
   }
 
   /**
-   * Wake a single node's Glass live stream on demand (enforcing single-decoder cap in zero-stream mode).
+   * Wake a single node's Glass live stream on demand, evicting only the oldest
+   * streams exceeding the [1, 16] decoder budget.
    */
-  async wakeLiveStream(nodeId: string): Promise<NodeRuntimeState> {
+  async wakeLiveStream(nodeId: string): Promise<NodeRuntimeMeta> {
     const node = this.findNodeOrThrow(nodeId)
-
-    // Enforce decoder budget: release other active streams if at cap
-    const activeIds = [...this.states.values()]
-      .filter((s) => s.liveStreamActive && s.nodeId !== nodeId)
-      .map((s) => s.nodeId)
-    const cap = Math.max(1, this.config.maxActiveDecoders)
-    if (activeIds.length >= cap) {
-      await Promise.allSettled(activeIds.map((id) => this.releaseLiveStream(id)))
+    const toEvict = this.leases.getNodesToEvictFor(node.id)
+    if (toEvict.length > 0) {
+      await Promise.allSettled(toEvict.map((id) => this.releaseLiveStream(id)))
     }
 
-    const state = this.getOrInitState(nodeId)
+    const wokenAt = this.leases.activate(node.id)
+    const state = this.getOrInitState(node.id)
     state.liveStreamActive = true
     state.status = 'live'
-    state.liveWokenAt = new Date().toISOString()
+    state.liveWokenAt = wokenAt
     state.lastError = undefined
-
-    this.resetLiveIdleTimer(node.id)
     return { ...state }
   }
 
   /**
-   * Release an active live stream and return the node to zero-stream state.
+   * Release an active live stream and transition the node back to zero-stream state.
    */
-  async releaseLiveStream(nodeId: string): Promise<NodeRuntimeState> {
-    this.clearLiveIdleTimer(nodeId)
+  async releaseLiveStream(nodeId: string): Promise<NodeRuntimeMeta> {
+    this.leases.release(nodeId)
     const state = this.getOrInitState(nodeId)
     state.liveStreamActive = false
     state.liveWokenAt = undefined
@@ -141,163 +245,94 @@ export class ChromeGroupControlService {
 
   /**
    * Fan out a normalized hardware input action to one or N Linux nodes via `glass mcp`.
-   * Captures a post-action static WebP snapshot when `autoSnapshotAfterAction` is enabled.
    */
   async dispatchInput(
     nodeIds: string[],
     action: NormalizedInputAction,
+    options: DispatchInputOptions = {},
   ): Promise<NodeDispatchResult[]> {
-    const targets = this.config.nodes.filter((n) => nodeIds.includes(n.id))
-    const inputOpts = { ...DEFAULT_HUMAN_INPUT, ...this.config.humanInput }
-
-    return Promise.all(
-      targets.map(async (node): Promise<NodeDispatchResult> => {
+    const targets = this.nodes.filter((n) => nodeIds.includes(n.id))
+    return this.dispatcher.dispatch(targets, action, options, {
+      onStart: (node) => {
         const state = this.getOrInitState(node.id)
-        const activeModifiers = action.modifiers ?? []
-        let pixelTarget: { x: number; y: number } | undefined
-
         if (!state.liveStreamActive) state.status = 'acting'
-
-        try {
-          if (action.nx !== undefined && action.ny !== undefined) {
-            pixelTarget = scaleNormalizedPoint(action.nx, action.ny, node.width, node.height)
-            const start = scaleNormalizedPoint(
-              action.fromNx ?? 0.5,
-              action.fromNy ?? 0.5,
-              node.width,
-              node.height,
-            )
-            const path = generateBezierPath(start, pixelTarget, inputOpts)
-            for (const pt of path) {
-              await this.tools.invoke('mcp__glass__pointer_move', {
-                host: node.tailscaleHost,
-                x: pt.x,
-                y: pt.y,
-              })
-            }
-          }
-
-          if (action.type === 'click' && pixelTarget) {
-            await this.tools.invoke('mcp__glass__pointer_click', {
-              host: node.tailscaleHost,
-              x: pixelTarget.x,
-              y: pixelTarget.y,
-              button: action.button ?? 'left',
-              holdMs: randomKeyHoldMs(inputOpts),
-            })
-          } else if (action.type === 'type' && action.text) {
-            await this.tools.invoke('mcp__glass__keyboard_type', {
-              host: node.tailscaleHost,
-              text: action.text,
-              keyHoldMs: randomKeyHoldMs(inputOpts),
-            })
-          } else if ((action.type === 'key' || action.type === 'hotkey') && action.key) {
-            await this.tools.invoke('mcp__glass__keyboard_key', {
-              host: node.tailscaleHost,
-              key: action.key,
-              modifiers: activeModifiers,
-              holdMs: randomKeyHoldMs(inputOpts),
-            })
-          } else if (action.type === 'scroll') {
-            await this.tools.invoke('mcp__glass__pointer_scroll', {
-              host: node.tailscaleHost,
-              deltaY: action.deltaY ?? 120,
-            })
-          }
-
-          let snapshotAt: string | undefined
-          if (this.previewCfg.autoSnapshotAfterAction && !state.liveStreamActive) {
-            const snap = await this.captureSnapshot(node.id)
-            snapshotAt = snap.lastSnapshotAt
-          } else if (!state.liveStreamActive) {
-            state.status = 'idle'
-          }
-
-          return { nodeId: node.id, ok: true, pixelTarget, snapshotAt }
-        } catch (err) {
-          if (activeModifiers.length > 0) {
-            await this.releaseModifiersSafely(node.tailscaleHost, activeModifiers)
-          }
-          state.status = 'error'
-          state.lastError = err instanceof Error ? err.message : String(err)
-          return {
-            nodeId: node.id,
-            ok: false,
-            pixelTarget,
-            error: state.lastError,
-          }
+      },
+      onComplete: async (node) => {
+        const state = this.getOrInitState(node.id)
+        if (this.previewCfg.autoSnapshotAfterAction && !state.liveStreamActive) {
+          const snap = await this.captureSnapshot(node.id)
+          return snap.lastSnapshotAt
         }
-      }),
-    )
-  }
-
-  /**
-   * Dispatch batch Linux commands or playbooks over Tailscale SSH via `ansible-flow-mcp`.
-   */
-  async execAnsibleBatch(request: AnsibleBatchRequest): Promise<unknown> {
-    if (request.playbook) {
-      return this.tools.invoke('mcp__ansible_fleet__run_playbook', {
-        playbook: request.playbook,
-        limit: request.groupOrHosts,
-        check_mode: request.checkMode ?? true,
-      })
-    }
-    return this.tools.invoke('mcp__ansible_fleet__run_module', {
-      hosts: request.groupOrHosts,
-      module: request.module ?? 'ping',
-      args: request.args ?? {},
-      check_mode: request.checkMode ?? true,
+        if (!state.liveStreamActive) state.status = 'idle'
+        return undefined
+      },
+      onError: (node, message) => {
+        const state = this.getOrInitState(node.id)
+        state.status = 'error'
+        state.lastError = message
+      },
     })
   }
 
+  /**
+   * Dispatch batch Linux commands or playbooks over Tailscale SSH via `ansible-flow-mcp`
+   * and return per-host structured success/failure results.
+   */
+  async execAnsibleBatch(request: AnsibleBatchRequest): Promise<AnsibleBatchResult> {
+    const checkMode = request.checkMode ?? true
+    try {
+      const raw = request.playbook
+        ? await this.tools.invoke(MCP_TOOLS.ANSIBLE_RUN_PLAYBOOK, {
+            playbook: request.playbook,
+            limit: request.groupOrHosts,
+            check_mode: checkMode,
+          })
+        : await this.tools.invoke(MCP_TOOLS.ANSIBLE_RUN_MODULE, {
+            hosts: request.groupOrHosts,
+            module: request.module ?? 'ping',
+            args: request.args ?? {},
+            check_mode: checkMode,
+          })
+
+      const hosts = normalizeAnsibleHostResults(raw)
+      const ok = hosts.length > 0 ? hosts.every((h) => h.ok) : true
+      return { ok, checkMode, hosts, raw }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        checkMode,
+        hosts: [{ host: request.groupOrHosts, ok: false, error: message }],
+      }
+    }
+  }
+
   dispose(): void {
-    for (const timer of this.liveTimers.values()) clearTimeout(timer)
-    this.liveTimers.clear()
+    this.leases.dispose()
+    this.snapshots.clear()
+  }
+
+  private createInitialState(nodeId: string): NodeRuntimeMeta {
+    return {
+      nodeId,
+      status: 'idle',
+      liveStreamActive: false,
+      snapshotVersion: 0,
+    }
   }
 
   private findNodeOrThrow(nodeId: string): LinuxNode {
-    const node = this.config.nodes.find((n) => n.id === nodeId)
+    const node = this.nodes.find((n) => n.id === nodeId)
     if (!node) throw new Error(`Unknown Linux node: ${nodeId}`)
     return node
   }
 
-  private getOrInitState(nodeId: string): NodeRuntimeState {
+  private getOrInitState(nodeId: string): NodeRuntimeMeta {
     let state = this.states.get(nodeId)
     if (!state) {
-      state = { nodeId, status: 'idle', liveStreamActive: false }
+      state = this.createInitialState(nodeId)
       this.states.set(nodeId, state)
     }
     return state
-  }
-
-  private resetLiveIdleTimer(nodeId: string): void {
-    this.clearLiveIdleTimer(nodeId)
-    const timeoutMs = Math.max(15, this.previewCfg.liveIdleTimeoutSec) * 1000
-    const timer = setTimeout(() => {
-      void this.releaseLiveStream(nodeId)
-    }, timeoutMs)
-    this.liveTimers.set(nodeId, timer)
-  }
-
-  private clearLiveIdleTimer(nodeId: string): void {
-    const existing = this.liveTimers.get(nodeId)
-    if (existing) {
-      clearTimeout(existing)
-      this.liveTimers.delete(nodeId)
-    }
-  }
-
-  private async releaseModifiersSafely(
-    tailscaleHost: string,
-    modifiers: NonNullable<NormalizedInputAction['modifiers']>,
-  ): Promise<void> {
-    await Promise.allSettled(
-      modifiers.map((key) =>
-        this.tools.invoke('mcp__glass__keyboard_key_up', {
-          host: tailscaleHost,
-          key,
-        }),
-      ),
-    )
   }
 }
