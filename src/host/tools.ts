@@ -59,4 +59,15 @@ export function registerFleetTools(
     inputSchema: ansibleBatchRequestSchema,
     execute: async (input) => service.execAnsibleBatch(input),
   })
+
+  registry.register({
+    name: 'cgc_recover_chrome',
+    description:
+      '通过 Ansible Playbook（chrome-fleet-ops.yml）安全重启并恢复无响应的 Linux Chrome 实例，而非盲点 GUI',
+    inputSchema: z.object({
+      target: z.string().min(1),
+      checkMode: z.boolean().optional(),
+    }),
+    execute: async ({ target, checkMode }) => service.recoverChromeNode(target, checkMode),
+  })
 }

@@ -285,6 +285,7 @@ export class ChromeGroupControlService {
         ? await this.tools.invoke(MCP_TOOLS.ANSIBLE_RUN_PLAYBOOK, {
             playbook: request.playbook,
             limit: request.groupOrHosts,
+            extra_vars: request.args ?? {},
             check_mode: checkMode,
           })
         : await this.tools.invoke(MCP_TOOLS.ANSIBLE_RUN_MODULE, {
@@ -305,6 +306,22 @@ export class ChromeGroupControlService {
         hosts: [{ host: request.groupOrHosts, ok: false, error: message }],
       }
     }
+  }
+
+  /**
+   * Recover an unresponsive Chrome instance declaratively via the repository's
+   * `chrome-fleet-ops.yml` playbook instead of blind GUI clicks.
+   */
+  async recoverChromeNode(
+    target: string,
+    checkMode = false,
+  ): Promise<AnsibleBatchResult> {
+    return this.execAnsibleBatch({
+      groupOrHosts: target,
+      playbook: 'deploy/ansible/playbooks/chrome-fleet-ops.yml',
+      args: { fleet_action: 'restart' },
+      checkMode,
+    })
   }
 
   dispose(): void {
