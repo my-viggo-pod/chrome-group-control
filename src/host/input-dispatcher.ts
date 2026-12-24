@@ -32,49 +32,52 @@ export interface DispatchInputOptions {
   signal?: AbortSignal
 }
 
-function withTimeoutAndAbort<T>(
-  work: Promise<T>,
+function runWithTimeoutAndAbort<T>(
+  run: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
-  signal?: AbortSignal,
+  externalSignal?: AbortSignal,
 ): Promise<T> {
-  if (signal?.aborted) {
+  const controller = new AbortController()
+  if (externalSignal?.aborted) {
+    controller.abort(externalSignal.reason ?? new Error('Input dispatch aborted'))
     return Promise.reject(new Error('Input dispatch aborted'))
   }
 
   return new Promise<T>((resolve, reject) => {
+    let settled = false
+
+    const finish = (cb: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+      cb()
+    }
+
+    const onExternalAbort = () => {
+      const err = new Error('Input dispatch aborted')
+      controller.abort(err)
+      finish(() => reject(err))
+    }
+
     const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error(`Input dispatch timed out after ${timeoutMs}ms`))
+      const err = new Error(`Input dispatch timed out after ${timeoutMs}ms`)
+      controller.abort(err)
+      finish(() => reject(err))
     }, timeoutMs)
 
-    const onAbort = () => {
-      cleanup()
-      reject(new Error('Input dispatch aborted'))
-    }
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
 
-    const cleanup = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-    }
-
-    signal?.addEventListener('abort', onAbort, { once: true })
-
-    work.then(
-      (value) => {
-        cleanup()
-        resolve(value)
-      },
-      (err) => {
-        cleanup()
-        reject(err)
-      },
+    run(controller.signal).then(
+      (value) => finish(() => resolve(value)),
+      (err) => finish(() => reject(err)),
     )
   })
 }
 
 /**
  * Dispatches human-like `/dev/uinput` hardware input to Linux nodes via `glass mcp`,
- * enforcing broadcast approval gating and guaranteed `finally` modifier key release.
+ * enforcing broadcast approval gating, abort-linked timeouts, and guaranteed `finally` modifier key release.
  */
 export class InputDispatcher {
   constructor(
@@ -110,8 +113,16 @@ export class InputDispatcher {
         hooks.onStart?.(node)
 
         try {
-          await withTimeoutAndAbort(
-            (async () => {
+          await runWithTimeoutAndAbort(
+            async (signal) => {
+              const assertNotAborted = () => {
+                if (signal.aborted) {
+                  throw signal.reason instanceof Error
+                    ? signal.reason
+                    : new Error('Input dispatch aborted')
+                }
+              }
+
               if (
                 (action.type === 'click' ||
                   action.type === 'move' ||
@@ -132,7 +143,7 @@ export class InputDispatcher {
                 )
                 const path = generateBezierPath(start, pixelTarget, inputOpts)
                 for (const pt of path) {
-                  if (options.signal?.aborted) throw new Error('Input dispatch aborted')
+                  assertNotAborted()
                   await this.tools.invoke(MCP_TOOLS.GLASS_POINTER_MOVE, {
                     host: node.tailscaleHost,
                     x: pt.x,
@@ -141,53 +152,37 @@ export class InputDispatcher {
                 }
               }
 
-              switch (action.type) {
-                case 'click': {
-                  const pt =
-                    pixelTarget ??
-                    scaleNormalizedPoint(
-                      action.target.nx,
-                      action.target.ny,
-                      node.width,
-                      node.height,
-                    )
-                  pixelTarget = pt
-                  await this.tools.invoke(MCP_TOOLS.GLASS_POINTER_CLICK, {
-                    host: node.tailscaleHost,
-                    x: pt.x,
-                    y: pt.y,
-                    button: action.button ?? 'left',
-                    holdMs: randomKeyHoldMs(inputOpts),
-                  })
-                  break
-                }
-                case 'move':
-                  break
-                case 'type':
-                  await this.tools.invoke(MCP_TOOLS.GLASS_KEYBOARD_TYPE, {
-                    host: node.tailscaleHost,
-                    text: action.text,
-                    keyHoldMs: randomKeyHoldMs(inputOpts),
-                  })
-                  break
-                case 'key':
-                case 'hotkey':
-                  if (activeModifiers.length > 0) modifiersEngaged = true
-                  await this.tools.invoke(MCP_TOOLS.GLASS_KEYBOARD_KEY, {
-                    host: node.tailscaleHost,
-                    key: action.key,
-                    modifiers: activeModifiers,
-                    holdMs: randomKeyHoldMs(inputOpts),
-                  })
-                  break
-                case 'scroll':
-                  await this.tools.invoke(MCP_TOOLS.GLASS_POINTER_SCROLL, {
-                    host: node.tailscaleHost,
-                    deltaY: action.deltaY ?? 120,
-                  })
-                  break
+              assertNotAborted()
+
+              if (action.type === 'click' && pixelTarget) {
+                await this.tools.invoke(MCP_TOOLS.GLASS_POINTER_CLICK, {
+                  host: node.tailscaleHost,
+                  x: pixelTarget.x,
+                  y: pixelTarget.y,
+                  button: action.button ?? 'left',
+                  holdMs: randomKeyHoldMs(inputOpts),
+                })
+              } else if (action.type === 'type') {
+                await this.tools.invoke(MCP_TOOLS.GLASS_KEYBOARD_TYPE, {
+                  host: node.tailscaleHost,
+                  text: action.text,
+                  keyHoldMs: randomKeyHoldMs(inputOpts),
+                })
+              } else if (action.type === 'key' || action.type === 'hotkey') {
+                if (activeModifiers.length > 0) modifiersEngaged = true
+                await this.tools.invoke(MCP_TOOLS.GLASS_KEYBOARD_KEY, {
+                  host: node.tailscaleHost,
+                  key: action.key,
+                  modifiers: activeModifiers,
+                  holdMs: randomKeyHoldMs(inputOpts),
+                })
+              } else if (action.type === 'scroll') {
+                await this.tools.invoke(MCP_TOOLS.GLASS_POINTER_SCROLL, {
+                  host: node.tailscaleHost,
+                  deltaY: action.deltaY ?? 120,
+                })
               }
-            })(),
+            },
             timeoutMs,
             options.signal,
           )

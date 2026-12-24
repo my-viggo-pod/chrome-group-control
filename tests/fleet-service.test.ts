@@ -198,4 +198,92 @@ describe('ChromeGroupControlService', () => {
     ])
     service.dispose()
   })
+
+  it('aborts background pointer_move loop on timeoutMs and releases modifiers on timed-out hotkey', async () => {
+    let moveCalls = 0
+    const keyUps: string[] = []
+    const tools: ToolInvoker = {
+      invoke: async (toolName, args) => {
+        if (toolName === MCP_TOOLS.GLASS_POINTER_MOVE) {
+          moveCalls++
+          await new Promise((r) => setTimeout(r, 40))
+          return {}
+        }
+        if (toolName === MCP_TOOLS.GLASS_KEYBOARD_KEY) {
+          await new Promise((r) => setTimeout(r, 120))
+          return {}
+        }
+        if (toolName === MCP_TOOLS.GLASS_KEYBOARD_KEY_UP) {
+          keyUps.push(String(args.key))
+          return {}
+        }
+        return {}
+      },
+    }
+    const service = new ChromeGroupControlService(makeConfig(), tools)
+
+    // Click with 4 Bezier steps (40ms each) times out at 50ms -> should stop before all 4 moves run
+    const moveRes = await service.dispatchInput(
+      ['linux-01'],
+      { type: 'click', target: { nx: 0.8, ny: 0.8 } },
+      { timeoutMs: 50 },
+    )
+    expect(moveRes[0].ok).toBe(false)
+    expect(moveRes[0].error).toMatch(/timed out/)
+    const countAtTimeout = moveCalls
+    await new Promise((r) => setTimeout(r, 150))
+    expect(moveCalls).toBe(countAtTimeout)
+    expect(moveCalls).toBeLessThan(4)
+
+    // Timed-out hotkey still emits explicit key_up in finally
+    const hotkeyRes = await service.dispatchInput(
+      ['linux-01'],
+      { type: 'hotkey', key: 's', modifiers: ['Control', 'Alt'] },
+      { timeoutMs: 30 },
+    )
+    expect(hotkeyRes[0].ok).toBe(false)
+    expect(keyUps).toEqual(['Control', 'Alt'])
+    service.dispose()
+  })
+
+  it('aborts mid-flight hotkey via AbortSignal and emits explicit key_up', async () => {
+    const keyUps: string[] = []
+    const controller = new AbortController()
+    const tools: ToolInvoker = {
+      invoke: async (toolName, args) => {
+        if (toolName === MCP_TOOLS.GLASS_KEYBOARD_KEY) {
+          setTimeout(() => controller.abort(), 15)
+          await new Promise((r) => setTimeout(r, 100))
+          return {}
+        }
+        if (toolName === MCP_TOOLS.GLASS_KEYBOARD_KEY_UP) {
+          keyUps.push(String(args.key))
+          return {}
+        }
+        return {}
+      },
+    }
+    const service = new ChromeGroupControlService(makeConfig(), tools)
+
+    const res = await service.dispatchInput(
+      ['linux-01'],
+      { type: 'hotkey', key: 'w', modifiers: ['Control'] },
+      { signal: controller.signal },
+    )
+    expect(res[0].ok).toBe(false)
+    expect(res[0].error).toMatch(/aborted/)
+    expect(keyUps).toEqual(['Control'])
+    service.dispose()
+  })
+
+  it('returns ok: false when Ansible returns a string error or unrecognized empty payload', async () => {
+    const service = new ChromeGroupControlService(makeConfig(), {
+      invoke: async () => 'ERROR! Specified hosts list is empty',
+    })
+    const res = await service.execAnsibleBatch({ groupOrHosts: 'batch-a', module: 'ping' })
+    expect(res.ok).toBe(false)
+    expect(res.hosts[0].ok).toBe(false)
+    expect(res.hosts[0].error).toContain('Specified hosts list is empty')
+    service.dispose()
+  })
 })

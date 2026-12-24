@@ -5,7 +5,11 @@ import type {
   CordisHostContext,
   NodeRuntimeMeta,
 } from '../shared/types.js'
-import { ApprovalRequiredError, ChromeGroupControlService } from './fleet-service.js'
+import {
+  ApprovalRequiredError,
+  ChromeGroupControlService,
+  NodeNotFoundError,
+} from './fleet-service.js'
 import { registerFleetTools } from './tools.js'
 
 export const name = 'chrome-group-control'
@@ -16,6 +20,17 @@ function jsonResponse(payload: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+function mapErrorToResponse(err: unknown): Response {
+  if (err instanceof NodeNotFoundError) {
+    return jsonResponse({ error: err.message }, 404)
+  }
+  if (err instanceof ApprovalRequiredError) {
+    return jsonResponse({ error: err.message, requiresApproval: true }, 403)
+  }
+  const message = err instanceof Error ? err.message : String(err)
+  return jsonResponse({ error: message }, 500)
 }
 
 async function parseJsonBody<T>(
@@ -49,8 +64,7 @@ function handleNodeRoute(handler: (nodeId: string) => Promise<NodeRuntimeMeta>) 
       const state = await handler(parsed.data.nodeId)
       return jsonResponse({ state })
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      return jsonResponse({ error: message }, 404)
+      return mapErrorToResponse(err)
     }
   }
 }
@@ -63,6 +77,9 @@ export function apply(ctx: CordisHostContext, config: ChromeGroupControlConfig) 
   const service = new ChromeGroupControlService(config, ctx.tools)
   ctx.chromeGroupControl = service
   ctx.on?.('dispose', () => service.dispose())
+
+  // Trigger non-blocking Tailscale MagicDNS inventory refresh on plugin startup
+  void service.refreshFleetInventory()
 
   registerFleetTools(ctx.tools, service)
 
@@ -117,11 +134,7 @@ export function apply(ctx: CordisHostContext, config: ChromeGroupControlConfig) 
       })
       return jsonResponse({ results })
     } catch (err) {
-      if (err instanceof ApprovalRequiredError) {
-        return jsonResponse({ error: err.message, requiresApproval: true }, 403)
-      }
-      const message = err instanceof Error ? err.message : String(err)
-      return jsonResponse({ error: message }, 500)
+      return mapErrorToResponse(err)
     }
   })
 }

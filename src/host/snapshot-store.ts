@@ -2,6 +2,8 @@ import { glassScreenshotResultSchema } from '../shared/schemas.js'
 import type { LinuxNode, NodeSnapshotPayload, PreviewConfig } from '../shared/types.js'
 import { MCP_TOOLS, type ToolInvoker } from './mcp-tools.js'
 
+export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024 // 2 MiB per static WebP/PNG frame
+
 function decodeBase64ToBytes(input: string): Uint8Array {
   const stripped = input.includes(',') ? input.slice(input.indexOf(',') + 1) : input
   return Uint8Array.from(Buffer.from(stripped, 'base64'))
@@ -20,8 +22,14 @@ export interface SnapshotCaptureResult {
 export class SnapshotStore {
   private readonly snapshots = new Map<string, NodeSnapshotPayload>()
 
+  constructor(private readonly maxSnapshotBytes = MAX_SNAPSHOT_BYTES) {}
+
   get(nodeId: string): NodeSnapshotPayload | undefined {
     return this.snapshots.get(nodeId)
+  }
+
+  delete(nodeId: string): void {
+    this.snapshots.delete(nodeId)
   }
 
   async capture(
@@ -54,6 +62,12 @@ export class SnapshotStore {
       bytes = decodeBase64ToBytes(parsed.dataUrl)
     } else if (parsed.base64) {
       bytes = decodeBase64ToBytes(parsed.base64)
+    }
+
+    if (bytes && bytes.byteLength > this.maxSnapshotBytes) {
+      throw new Error(
+        `Snapshot payload (${bytes.byteLength} bytes) exceeds limit (${this.maxSnapshotBytes} bytes); configure direct node URL instead.`,
+      )
     }
 
     const payload: NodeSnapshotPayload = {
