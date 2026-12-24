@@ -140,15 +140,23 @@ export interface CordisHostContext {
   on?: (event: 'dispose', listener: () => void) => void
 }
 
-export interface DshSlotEntry {
+export interface DshSidebarSlotOptions {
+  name: 'sidebar.panellist'
   id: string
   label: string
-  order: number
-  component: unknown
+  order?: number
 }
+
+export interface DshMainSlotOptions {
+  name: 'main'
+  key: string
+}
+
+export type DshSlotOptions = DshSidebarSlotOptions | DshMainSlotOptions
 
 export interface CordisClientContext {
   slots: {
-    register(slotName: string, entry: DshSlotEntry): void
+    inject?(slotName: string, callback: () => void): void
+    register(options: DshSlotOptions, component: unknown): void
   }
 }

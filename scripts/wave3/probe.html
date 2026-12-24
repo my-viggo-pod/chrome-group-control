@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>cgc-wave3-probe</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #111;
+      color: #eee;
+      font: 14px/1.4 monospace;
+    }
+    #target {
+      position: fixed;
+      left: 400px;
+      top: 300px;
+      width: 240px;
+      height: 120px;
+      border: 2px solid #22c55e;
+      display: grid;
+      place-items: center;
+      user-select: none;
+    }
+    #input-box {
+      position: fixed;
+      left: 400px;
+      top: 450px;
+      width: 240px;
+      height: 36px;
+      font: 16px monospace;
+    }
+    #frame-beacon {
+      position: fixed;
+      right: 16px;
+      top: 16px;
+      width: 120px;
+      height: 120px;
+      background: #000;
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+    }
+    #status {
+      position: fixed;
+      left: 16px;
+      top: 16px;
+      max-width: 360px;
+      max-height: 90vh;
+      overflow: auto;
+      white-space: pre-wrap;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="target">CLICK TARGET</div>
+  <input id="input-box" type="text" autocomplete="off" placeholder="type here + Enter" />
+  <div id="frame-beacon">BEACON</div>
+  <pre id="status">waiting for /dev/uinput events...</pre>
+  <script>
+  (() => {
+    const params = new URLSearchParams(location.search);
+    const runId = params.get('run_id') || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+    const collector = params.get('collector') || `${location.origin}/telemetry`;
+    const animateBeacon = params.get('beacon') === '1';
+
+    const REQUIRED_EVENTS = ['mousemove', 'mousedown', 'mouseup', 'click', 'keydown', 'keyup'];
+    const counts = Object.fromEntries(
+      REQUIRED_EVENTS.map((e) => [e, { total: 0, trusted: 0, untrusted: 0 }])
+    );
+    const moveSamples = [];
+    const keyDts = [];
+    let lastKeyDownTs = null;
+    let flushed = false;
+
+    if (animateBeacon) {
+      const beacon = document.getElementById('frame-beacon');
+      let tick = 0;
+      const step = () => {
+        tick += 1;
+        const ts = (performance.timeOrigin + performance.now()).toFixed(1);
+        beacon.style.background = tick % 2 === 0 ? '#1d4ed8' : '#15803d';
+        beacon.textContent = `${tick}\n${ts}`;
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+
+    const probeEnv = {
+      runId,
+      tsIso: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      webdriver: navigator.webdriver,
+      webdriverGetterExists: Boolean(
+        Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver')?.get
+      ),
+      devicePixelRatio: window.devicePixelRatio,
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      visibilityState: document.visibilityState,
+      hasFocus: document.hasFocus(),
+    };
+
+    function record(ev) {
+      const slot = counts[ev.type];
+      if (!slot) return;
+      slot.total += 1;
+      if (ev.isTrusted) slot.trusted += 1;
+      else slot.untrusted += 1;
+
+      if (ev.type === 'mousemove') {
+        moveSamples.push({ x: ev.clientX, y: ev.clientY, t: ev.timeStamp, trusted: ev.isTrusted });
+      } else if (ev.type === 'keydown') {
+        if (lastKeyDownTs !== null) keyDts.push(ev.timeStamp - lastKeyDownTs);
+        lastKeyDownTs = ev.timeStamp;
+      } else if (ev.type === 'keyup' && ev.key === 'Enter' && !flushed) {
+        flush('enter_sentinel');
+      }
+    }
+
+    for (const name of REQUIRED_EVENTS) {
+      window.addEventListener(name, record, { capture: true, passive: true });
+    }
+
+    function mean(arr) {
+      return arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0;
+    }
+
+    function std(arr) {
+      if (!arr.length) return 0;
+      const m = mean(arr);
+      return Math.sqrt(mean(arr.map((v) => (v - m) ** 2)));
+    }
+
+    function analyzeBezier(samples) {
+      if (samples.length < 5) {
+        return { ok: false, reason: 'insufficient_samples', n: samples.length };
+      }
+      const dts = [];
+      const speeds = [];
+      const angles = [];
+      let maxJumpPx = 0;
+      let linearSteps = 0;
+
+      for (let i = 1; i < samples.length; i += 1) {
+        const dx = samples[i].x - samples[i - 1].x;
+        const dy = samples[i].y - samples[i - 1].y;
+        const dt = samples[i].t - samples[i - 1].t;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxJumpPx) maxJumpPx = dist;
+        if (dt >= 0) dts.push(dt);
+        if (dt > 0) {
+          speeds.push(dist / dt);
+          angles.push(Math.atan2(dy, dx));
+        }
+      }
+
+      let turningRad = 0;
+      for (let i = 1; i < angles.length; i += 1) {
+        let d = Math.abs(angles[i] - angles[i - 1]);
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        turningRad += d;
+        if (d < 0.001) linearSteps += 1;
+      }
+
+      return {
+        n: samples.length,
+        monotonicTs: dts.length === samples.length - 1,
+        dtMeanMs: +mean(dts).toFixed(3),
+        dtStdMs: +std(dts).toFixed(3),
+        speedStdPxPerMs: +std(speeds).toFixed(4),
+        maxJumpPx: +maxJumpPx.toFixed(2),
+        totalTurningRad: +turningRad.toFixed(4),
+        linearStepRatio: +(linearSteps / Math.max(angles.length - 1, 1)).toFixed(4),
+      };
+    }
+
+    function flush(trigger) {
+      if (flushed) return;
+      flushed = true;
+      const payload = {
+        trigger,
+        env: probeEnv,
+        counts,
+        allEventsPresent: REQUIRED_EVENTS.every((e) => counts[e].total > 0),
+        allEventsTrusted: REQUIRED_EVENTS.every((e) => counts[e].total > 0 && counts[e].untrusted === 0),
+        bezier: analyzeBezier(moveSamples),
+        keystrokeTiming: {
+          n: keyDts.length,
+          meanMs: keyDts.length ? +mean(keyDts).toFixed(2) : null,
+          stdMs: keyDts.length ? +std(keyDts).toFixed(2) : null,
+        },
+        sampleTail: moveSamples.slice(-10),
+      };
+      document.getElementById('status').textContent = JSON.stringify(payload, null, 2);
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      if (!navigator.sendBeacon || !navigator.sendBeacon(collector, blob)) {
+        fetch(collector, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: true }).catch(() => {});
+      }
+    }
+
+    setTimeout(() => flush('timeout_fallback'), 25000);
+  })();
+  </script>
+</body>
+</html>
