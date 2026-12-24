@@ -1,3 +1,13 @@
+export type PreviewMode = 'zero-stream' | 'live'
+
+export interface PreviewConfig {
+  defaultMode: PreviewMode
+  snapshotFormat: 'webp' | 'png'
+  snapshotQuality: number
+  autoSnapshotAfterAction: boolean
+  liveIdleTimeoutSec: number
+}
+
 export interface LinuxNode {
   id: string
   label: string
@@ -7,6 +17,20 @@ export interface LinuxNode {
   height: number
   group: string
   ansibleUser?: string
+}
+
+export interface NodeRuntimeState {
+  nodeId: string
+  status: 'idle' | 'acting' | 'live' | 'error'
+  liveStreamActive: boolean
+  liveWokenAt?: string
+  lastSnapshotDataUrl?: string
+  lastSnapshotAt?: string
+  lastError?: string
+}
+
+export interface NodeWithState extends LinuxNode {
+  state: NodeRuntimeState
 }
 
 export interface HumanInputOptions {
@@ -20,6 +44,7 @@ export interface ChromeGroupControlConfig {
   tailscaleTag: string
   maxActiveDecoders: number
   broadcastRequireApproval: boolean
+  preview?: Partial<PreviewConfig>
   humanInput: HumanInputOptions
   nodes: LinuxNode[]
 }
@@ -48,6 +73,7 @@ export interface NodeDispatchResult {
   ok: boolean
   error?: string
   pixelTarget?: { x: number; y: number }
+  snapshotAt?: string
 }
 
 export interface AnsibleBatchRequest {

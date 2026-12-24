@@ -29,9 +29,16 @@ export function registerFleetTools(
 ): void {
   registry.register({
     name: 'cgc_list_nodes',
-    description: '列出 Tailscale 网内受控 Linux Chrome 节点、分组与分辨率',
+    description: '列出 Tailscale 网内受控 Linux Chrome 节点、实时状态（零视频流/接管中）与分辨率',
     inputSchema: z.object({ group: z.string().optional() }),
     execute: async ({ group }) => service.listNodes(group),
+  })
+
+  registry.register({
+    name: 'cgc_snapshot',
+    description: '抓取单台 Linux 节点的静态 WebP 快照（不开启持续视频流）供视觉定位或状态核验',
+    inputSchema: z.object({ nodeId: z.string().min(1) }),
+    execute: async ({ nodeId }) => service.captureSnapshot(nodeId),
   })
 
   registry.register({

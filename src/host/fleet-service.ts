@@ -9,39 +9,139 @@ import type {
   ChromeGroupControlConfig,
   LinuxNode,
   NodeDispatchResult,
+  NodeRuntimeState,
+  NodeWithState,
   NormalizedInputAction,
+  PreviewConfig,
 } from '../shared/types.js'
 
 export interface ToolInvoker {
   invoke(toolName: string, args: Record<string, unknown>): Promise<unknown>
 }
 
+export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
+  defaultMode: 'zero-stream',
+  snapshotFormat: 'webp',
+  snapshotQuality: 75,
+  autoSnapshotAfterAction: true,
+  liveIdleTimeoutSec: 300,
+}
+
 /**
  * Core orchestration service mounted as `ctx.chromeGroupControl`.
- * Bridges DSH Cordis tools/RPC to `glass mcp` (`/dev/uinput`) and `ansible-flow-mcp`.
+ * Runs in zero-video-stream mode by default (status cards + static WebP snapshots),
+ * waking a node's direct Glass QUIC/WebTransport stream strictly on demand.
  */
 export class ChromeGroupControlService {
+  private readonly previewCfg: PreviewConfig
+  private readonly states = new Map<string, NodeRuntimeState>()
+  private readonly liveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
   constructor(
     private readonly config: ChromeGroupControlConfig,
     private readonly tools: ToolInvoker,
-  ) {}
+  ) {
+    this.previewCfg = { ...DEFAULT_PREVIEW_CONFIG, ...config.preview }
+    for (const node of config.nodes) {
+      this.states.set(node.id, {
+        nodeId: node.id,
+        status: 'idle',
+        liveStreamActive: false,
+      })
+    }
+  }
 
-  listNodes(group?: string): LinuxNode[] {
-    if (!group) return [...this.config.nodes]
-    return this.config.nodes.filter((n) => n.group === group)
+  listNodes(group?: string): NodeWithState[] {
+    const filtered = group
+      ? this.config.nodes.filter((n) => n.group === group)
+      : this.config.nodes
+    return filtered.map((node) => ({
+      ...node,
+      state: this.getOrInitState(node.id),
+    }))
   }
 
   getClientMeta() {
     return {
-      nodes: this.config.nodes,
+      nodes: this.listNodes(),
       maxActiveDecoders: this.config.maxActiveDecoders,
       broadcastRequireApproval: this.config.broadcastRequireApproval,
+      preview: this.previewCfg,
     }
   }
 
   /**
+   * Capture a single static WebP/PNG snapshot from a node without starting continuous video streaming.
+   */
+  async captureSnapshot(nodeId: string): Promise<NodeRuntimeState> {
+    const node = this.findNodeOrThrow(nodeId)
+    const state = this.getOrInitState(nodeId)
+    try {
+      const raw = (await this.tools.invoke('mcp__glass__screenshot', {
+        host: node.tailscaleHost,
+        format: this.previewCfg.snapshotFormat,
+        quality: this.previewCfg.snapshotQuality,
+      })) as { dataUrl?: string; base64?: string } | string
+
+      const dataUrl =
+        typeof raw === 'string'
+          ? raw
+          : raw?.dataUrl ??
+            (raw?.base64
+              ? `data:image/${this.previewCfg.snapshotFormat};base64,${raw.base64}`
+              : undefined)
+
+      state.lastSnapshotDataUrl = dataUrl
+      state.lastSnapshotAt = new Date().toISOString()
+      state.lastError = undefined
+      if (!state.liveStreamActive) state.status = 'idle'
+    } catch (err) {
+      state.status = 'error'
+      state.lastError = err instanceof Error ? err.message : String(err)
+    }
+    return { ...state }
+  }
+
+  /**
+   * Wake a single node's Glass live stream on demand (enforcing single-decoder cap in zero-stream mode).
+   */
+  async wakeLiveStream(nodeId: string): Promise<NodeRuntimeState> {
+    const node = this.findNodeOrThrow(nodeId)
+
+    // Enforce decoder budget: release other active streams if at cap
+    const activeIds = [...this.states.values()]
+      .filter((s) => s.liveStreamActive && s.nodeId !== nodeId)
+      .map((s) => s.nodeId)
+    const cap = Math.max(1, this.config.maxActiveDecoders)
+    if (activeIds.length >= cap) {
+      await Promise.allSettled(activeIds.map((id) => this.releaseLiveStream(id)))
+    }
+
+    const state = this.getOrInitState(nodeId)
+    state.liveStreamActive = true
+    state.status = 'live'
+    state.liveWokenAt = new Date().toISOString()
+    state.lastError = undefined
+
+    this.resetLiveIdleTimer(node.id)
+    return { ...state }
+  }
+
+  /**
+   * Release an active live stream and return the node to zero-stream state.
+   */
+  async releaseLiveStream(nodeId: string): Promise<NodeRuntimeState> {
+    this.clearLiveIdleTimer(nodeId)
+    const state = this.getOrInitState(nodeId)
+    state.liveStreamActive = false
+    state.liveWokenAt = undefined
+    if (state.status === 'live') state.status = 'idle'
+    return { ...state }
+  }
+
+  /**
    * Fan out a normalized hardware input action to one or N Linux nodes via `glass mcp`.
-   * Guarantees modifier key release on failure/cancellation.
+   * Captures a post-action static WebP snapshot when `autoSnapshotAfterAction` is enabled.
    */
   async dispatchInput(
     nodeIds: string[],
@@ -52,8 +152,11 @@ export class ChromeGroupControlService {
 
     return Promise.all(
       targets.map(async (node): Promise<NodeDispatchResult> => {
+        const state = this.getOrInitState(node.id)
         const activeModifiers = action.modifiers ?? []
         let pixelTarget: { x: number; y: number } | undefined
+
+        if (!state.liveStreamActive) state.status = 'acting'
 
         try {
           if (action.nx !== undefined && action.ny !== undefined) {
@@ -102,16 +205,26 @@ export class ChromeGroupControlService {
             })
           }
 
-          return { nodeId: node.id, ok: true, pixelTarget }
+          let snapshotAt: string | undefined
+          if (this.previewCfg.autoSnapshotAfterAction && !state.liveStreamActive) {
+            const snap = await this.captureSnapshot(node.id)
+            snapshotAt = snap.lastSnapshotAt
+          } else if (!state.liveStreamActive) {
+            state.status = 'idle'
+          }
+
+          return { nodeId: node.id, ok: true, pixelTarget, snapshotAt }
         } catch (err) {
           if (activeModifiers.length > 0) {
             await this.releaseModifiersSafely(node.tailscaleHost, activeModifiers)
           }
+          state.status = 'error'
+          state.lastError = err instanceof Error ? err.message : String(err)
           return {
             nodeId: node.id,
             ok: false,
             pixelTarget,
-            error: err instanceof Error ? err.message : String(err),
+            error: state.lastError,
           }
         }
       }),
@@ -135,6 +248,43 @@ export class ChromeGroupControlService {
       args: request.args ?? {},
       check_mode: request.checkMode ?? true,
     })
+  }
+
+  dispose(): void {
+    for (const timer of this.liveTimers.values()) clearTimeout(timer)
+    this.liveTimers.clear()
+  }
+
+  private findNodeOrThrow(nodeId: string): LinuxNode {
+    const node = this.config.nodes.find((n) => n.id === nodeId)
+    if (!node) throw new Error(`Unknown Linux node: ${nodeId}`)
+    return node
+  }
+
+  private getOrInitState(nodeId: string): NodeRuntimeState {
+    let state = this.states.get(nodeId)
+    if (!state) {
+      state = { nodeId, status: 'idle', liveStreamActive: false }
+      this.states.set(nodeId, state)
+    }
+    return state
+  }
+
+  private resetLiveIdleTimer(nodeId: string): void {
+    this.clearLiveIdleTimer(nodeId)
+    const timeoutMs = Math.max(15, this.previewCfg.liveIdleTimeoutSec) * 1000
+    const timer = setTimeout(() => {
+      void this.releaseLiveStream(nodeId)
+    }, timeoutMs)
+    this.liveTimers.set(nodeId, timer)
+  }
+
+  private clearLiveIdleTimer(nodeId: string): void {
+    const existing = this.liveTimers.get(nodeId)
+    if (existing) {
+      clearTimeout(existing)
+      this.liveTimers.delete(nodeId)
+    }
   }
 
   private async releaseModifiersSafely(
