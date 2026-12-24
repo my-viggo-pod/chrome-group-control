@@ -18,6 +18,11 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
@@ -26,6 +31,7 @@ jobs:
 
       - name: Run unit tests (Vitest + Python unittest)
         run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet "pyyaml==6.0.2"
           npm test
           python3 -m unittest discover -s tests -p "test_*.py" -v
 
@@ -33,6 +39,4 @@ jobs:
         run: npm run build
 
       - name: Run unified syntax, JSON/YAML & hygiene guardrails
-        run: |
-          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
-          python3 scripts/verify-hygiene.py
+        run: python3 scripts/verify-hygiene.py --require-dist

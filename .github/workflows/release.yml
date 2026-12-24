@@ -36,7 +36,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: |
+          npm install --no-audit --no-fund
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet "pyyaml==6.0.2"
 
       - name: Resolve version & validate tag
         id: version
@@ -77,8 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
-          python3 scripts/verify-hygiene.py
+          python3 scripts/verify-hygiene.py --require-dist
 
       - name: Pack tarball & verify contents
         id: pack
