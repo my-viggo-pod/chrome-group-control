@@ -1,3 +1,20 @@
+import type { z } from 'zod'
+import type {
+  AnsibleBatchRequest,
+  BroadcastRequest,
+  ModifierKey,
+  NormalizedInputAction,
+  NormalizedPoint,
+} from './schemas.js'
+
+export type {
+  AnsibleBatchRequest,
+  BroadcastRequest,
+  ModifierKey,
+  NormalizedInputAction,
+  NormalizedPoint,
+}
+
 export type PreviewMode = 'zero-stream' | 'live'
 
 export interface PreviewConfig {
@@ -19,18 +36,40 @@ export interface LinuxNode {
   ansibleUser?: string
 }
 
-export interface NodeRuntimeState {
+/**
+ * Lightweight control-plane runtime metadata for a Linux node.
+ * Deliberately excludes raw base64 snapshot payloads so `/api/cgc/meta`
+ * stays strictly lightweight JSON.
+ */
+export interface NodeRuntimeMeta {
   nodeId: string
   status: 'idle' | 'acting' | 'live' | 'error'
   liveStreamActive: boolean
   liveWokenAt?: string
-  lastSnapshotDataUrl?: string
   lastSnapshotAt?: string
+  snapshotVersion: number
+  snapshotUrl?: string
   lastError?: string
 }
 
-export interface NodeWithState extends LinuxNode {
-  state: NodeRuntimeState
+export interface NodeSnapshotPayload {
+  nodeId: string
+  format: 'webp' | 'png'
+  capturedAt: string
+  version: number
+  directUrl?: string
+  bytes?: Uint8Array
+}
+
+export interface NodeWithMeta extends LinuxNode {
+  state: NodeRuntimeMeta
+}
+
+export interface ClientMetaResponse {
+  nodes: NodeWithMeta[]
+  maxActiveDecoders: number
+  broadcastRequireApproval: boolean
+  preview: PreviewConfig
 }
 
 export interface HumanInputOptions {
@@ -49,24 +88,7 @@ export interface ChromeGroupControlConfig {
   nodes: LinuxNode[]
 }
 
-export type InputActionType = 'click' | 'move' | 'type' | 'key' | 'hotkey' | 'scroll'
-
-export interface NormalizedInputAction {
-  type: InputActionType
-  /** Normalized X coordinate in [0, 1] */
-  nx?: number
-  /** Normalized Y coordinate in [0, 1] */
-  ny?: number
-  /** Current pointer start X in [0, 1] for Bezier path interpolation */
-  fromNx?: number
-  /** Current pointer start Y in [0, 1] for Bezier path interpolation */
-  fromNy?: number
-  button?: 'left' | 'right' | 'middle'
-  text?: string
-  key?: string
-  modifiers?: Array<'Control' | 'Alt' | 'Shift' | 'Meta'>
-  deltaY?: number
-}
+export type InputActionType = NormalizedInputAction['type']
 
 export interface NodeDispatchResult {
   nodeId: string
@@ -76,10 +98,55 @@ export interface NodeDispatchResult {
   snapshotAt?: string
 }
 
-export interface AnsibleBatchRequest {
-  groupOrHosts: string
-  playbook?: string
-  module?: string
-  args?: Record<string, unknown>
-  checkMode?: boolean
+export interface AnsibleHostResult {
+  host: string
+  ok: boolean
+  changed?: boolean
+  stdout?: string
+  error?: string
+}
+
+export interface AnsibleBatchResult {
+  ok: boolean
+  checkMode: boolean
+  hosts: AnsibleHostResult[]
+  raw?: unknown
+}
+
+export interface DshToolDefinition<TInput = unknown> {
+  name: string
+  description: string
+  inputSchema: z.ZodType<TInput>
+  execute: (input: TInput) => Promise<unknown>
+}
+
+export interface DshToolService {
+  invoke(toolName: string, args: Record<string, unknown>): Promise<unknown>
+  register<TInput>(def: DshToolDefinition<TInput>): void
+}
+
+export type RouteHandler = (req: Request) => unknown | Promise<unknown>
+
+export interface DshWebServer {
+  route(path: string, handler: RouteHandler): void
+}
+
+export interface CordisHostContext {
+  tools: DshToolService
+  webServer: DshWebServer
+  chromeGroupControl?: unknown
+  on?: (event: 'dispose', listener: () => void) => void
+}
+
+export interface DshSlotEntry {
+  id: string
+  label: string
+  order: number
+  component: unknown
+}
+
+export interface CordisClientContext {
+  slots: {
+    register(slotName: string, entry: DshSlotEntry): void
+  }
 }

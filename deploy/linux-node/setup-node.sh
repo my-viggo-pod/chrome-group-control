@@ -5,6 +5,10 @@ set -euo pipefail
 # 能力：Tailscale 组网 + /dev/uinput 仿真键鼠 + 无头 Wayland (labwc) + 纯净 Google Chrome + Ntarasiuk/glass
 
 NODE_PROFILE="${1:-node-01}"
+if [[ ! "${NODE_PROFILE}" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+  echo "错误：NODE_PROFILE 仅允许字母、数字、下划线与连字符（^[a-zA-Z0-9_-]+$），收到: ${NODE_PROFILE}" >&2
+  exit 1
+fi
 
 echo "[1/4] 配置 /dev/uinput 内核虚拟键鼠权限（零 DOM 合成）..."
 sudo modprobe uinput
@@ -33,7 +37,7 @@ export WLR_BACKENDS=headless
 export WLR_LIBINPUT_NO_DEVICES=1
 export MOZ_ENABLE_WAYLAND=1
 exec labwc -s "google-chrome-stable \
-  --user-data-dir=\$HOME/.chrome-profiles/${NODE_PROFILE} \
+  --user-data-dir=\"\$HOME/.chrome-profiles/${NODE_PROFILE}\" \
   --window-size=1920,1080 \
   --window-position=0,0 \
   --no-first-run \
