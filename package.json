@@ -4,6 +4,14 @@
   "description": "DeepSeek Harness (Cordis 0.3.x) plugin for N-node Linux Chrome anti-detection group control & QUIC/WebRTC preview over Tailscale + Ansible + uinput",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/my-viggo-pod/chrome-group-control.git"
+  },
+  "homepage": "https://github.com/my-viggo-pod/chrome-group-control#readme",
+  "bugs": {
+    "url": "https://github.com/my-viggo-pod/chrome-group-control/issues"
+  },
   "main": "./dist/host/index.js",
   "types": "./dist/host/index.d.ts",
   "files": [
@@ -11,7 +19,8 @@
     "cordis.patch.yml",
     "config/cordis.patch.example.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
