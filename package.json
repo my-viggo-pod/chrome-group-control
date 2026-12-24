@@ -5,19 +5,51 @@
   "type": "module",
   "license": "MIT",
   "main": "./dist/host/index.js",
+  "types": "./dist/host/index.d.ts",
+  "files": [
+    "dist",
+    "config/cordis.patch.example.yml",
+    "README.md",
+    "LICENSE"
+  ],
   "exports": {
-    ".": "./dist/host/index.js",
-    "./client": "./dist/client/index.js",
-    "./shared": "./dist/shared/types.js",
-    "./schemas": "./dist/shared/schemas.js"
+    ".": {
+      "types": "./dist/host/index.d.ts",
+      "import": "./dist/host/index.js",
+      "default": "./dist/host/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/client/index.js",
+      "default": "./dist/client/index.js"
+    },
+    "./shared": {
+      "types": "./dist/shared/types.d.ts",
+      "import": "./dist/shared/types.js",
+      "default": "./dist/shared/types.js"
+    },
+    "./schemas": {
+      "types": "./dist/shared/schemas.d.ts",
+      "import": "./dist/shared/schemas.js",
+      "default": "./dist/shared/schemas.js"
+    },
+    "./package.json": "./package.json"
   },
   "dsh": {
-    "bundle": true,
-    "client": "./dist/client/index.js"
+    "bundle": {
+      "patch": "./config/cordis.patch.example.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
   },
   "engines": {
     "node": ">=22.19.0",
-    "dsh": ">=0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.1 <0.4.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -30,7 +62,7 @@
     "zod": "^3.23.8"
   },
   "peerDependencies": {
-    "cordis": "*",
+    "@deepseek-ai/cordis": "^4.2.0",
     "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {

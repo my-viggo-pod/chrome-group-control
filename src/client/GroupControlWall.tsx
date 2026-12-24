@@ -69,6 +69,28 @@ function computeContainedImageRect(
  * - Renders lightweight status cards + post-action static WebP snapshots (0 live video streams).
  * - Wakes a single node's direct Glass QUIC/WebTransport stream strictly when clicking "实时接管".
  */
+const MACOS_HEADER_CSS = `
+html[data-platform="darwin"] [data-cgc-wall] .cgc-wall-header {
+  -webkit-app-region: drag;
+  app-region: drag;
+  min-height: 52px;
+  padding-left: 88px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-cgc-wall] .cgc-wall-controls,
+[data-cgc-wall] .cgc-wall-controls button,
+[data-cgc-wall] .cgc-wall-controls input,
+[data-cgc-wall] .cgc-wall-controls label,
+[data-cgc-wall] .cgc-wall-controls select,
+[data-cgc-wall] .cgc-wall-controls a {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  -webkit-user-select: auto;
+  user-select: auto;
+}
+`
+
 export function GroupControlWall() {
   const [nodes, setNodes] = useState<NodeWithMeta[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -249,7 +271,12 @@ export function GroupControlWall() {
         boxSizing: 'border-box',
       }}
     >
+      <style data-plugin="chrome-group-control" data-plugin-css="macos-header">
+        {MACOS_HEADER_CSS}
+      </style>
       <header
+        data-window-drag
+        className="cgc-wall-header"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -263,19 +290,29 @@ export function GroupControlWall() {
             Chrome Group Control · {nodes.length} Nodes ({modeLabel})
           </strong>
           {!focusedNode && (
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={broadcastMode}
-                onChange={(e) => setBroadcastMode(e.target.checked)}
-              />
-              群控广播模式（已选 {selectedIds.length} 台
-              {broadcastRequireApproval ? ' · 需二次确认' : ''}）
-            </label>
+            <div
+              data-window-drag-controls
+              className="cgc-wall-controls"
+              style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+            >
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={broadcastMode}
+                  onChange={(e) => setBroadcastMode(e.target.checked)}
+                />
+                群控广播模式（已选 {selectedIds.length} 台
+                {broadcastRequireApproval ? ' · 需二次确认' : ''}）
+              </label>
+            </div>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div
+          data-window-drag-controls
+          className="cgc-wall-controls"
+          style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+        >
           {!focusedNode && <button onClick={() => void refreshMeta()}>刷新全部状态</button>}
           {focusedNode && (
             <button onClick={() => void handleToggleTakeover(focusedNode.id)}>
