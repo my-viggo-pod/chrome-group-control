@@ -73,64 +73,12 @@ jobs:
       - name: Run Python unittest suite
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Shell, Python, JSON & YAML syntax checks
+      - name: Run unified syntax, JSON/YAML & hygiene guardrails
         shell: bash
         run: |
           set -euo pipefail
-          bash -n deploy/linux-node/setup-node.sh
-          bash -n scripts/wave3/bench-wake-release.sh
-          python3 -m py_compile scripts/wave3/collector.py
-          python3 - << 'EOF'
-          import glob, json, yaml
-
-          for f in ["package.json", "tsconfig.json"]:
-              with open(f, "r", encoding="utf-8") as fp:
-                  json.load(fp)
-
-          yaml_files = (
-              ["cordis.patch.yml", "openspec/config.yaml"]
-              + glob.glob("config/*.yml")
-              + glob.glob("deploy/**/*.yml", recursive=True)
-          )
-          for f in yaml_files:
-              with open(f, "r", encoding="utf-8") as fp:
-                  yaml.safe_load(fp)
-          print(f"Validated JSON and {len(yaml_files)} YAML files.")
-          EOF
-
-      - name: Hygiene guardrails (zero CDP, Tailscale IPs, secrets)
-        shell: bash
-        run: |
-          set -euo pipefail
-          CODE_PATHS=()
-          for p in dist src scripts deploy config cordis.patch.yml package.json; do
-            [[ -e "$p" ]] && CODE_PATHS+=("$p")
-          done
-
-          ALL_SCAN_PATHS=("${CODE_PATHS[@]}")
-          for p in README.md CHANGELOG.md; do
-            [[ -e "$p" ]] && ALL_SCAN_PATHS+=("$p")
-          done
-
-          CDP_PATTERN='(--remote-debugging-port|--enable-automation|chrome\.debugger|ws://[^[:space:]]*devtools|Runtime\.evaluate|Target\.createTarget)'
-          if grep -rnE "$CDP_PATTERN" "${CODE_PATHS[@]}"; then
-            echo "::error::Forbidden CDP reference detected in release artifacts, deploy scripts, or runtime code."
-            exit 1
-          fi
-
-          TAILSCALE_IP_PATTERN='(^|[^0-9])100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
-          TS_MATCHES="$(grep -rnE "$TAILSCALE_IP_PATTERN" "${ALL_SCAN_PATHS[@]}" | grep -vE '100\.64\.0\.0/10' || true)"
-          if [[ -n "$TS_MATCHES" ]]; then
-            echo "$TS_MATCHES"
-            echo "::error::Hardcoded Tailscale IP detected."
-            exit 1
-          fi
-
-          SECRET_PATTERN='(-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|tskey-(auth|api|client)-)'
-          if grep -rnE "$SECRET_PATTERN" "${ALL_SCAN_PATHS[@]}"; then
-            echo "::error::Potential secret or private key detected."
-            exit 1
-          fi
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 scripts/verify-hygiene.py
 
       - name: Pack tarball & verify contents
         id: pack
