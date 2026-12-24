@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.DS_Store
+coverage/
+.chrome-profiles/
+deploy/ansible/inventory.tailscale.yml
+config/cordis.patch.yml
