@@ -70,6 +70,8 @@ export interface ClientMetaResponse {
   maxActiveDecoders: number
   broadcastRequireApproval: boolean
   preview: PreviewConfig
+  lastInventorySyncAt?: string
+  lastInventorySyncError?: string
 }
 
 export interface HumanInputOptions {

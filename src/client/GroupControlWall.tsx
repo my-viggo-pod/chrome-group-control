@@ -159,7 +159,10 @@ export function GroupControlWall() {
     }
 
     await withBusyNode(nodeId, async () => {
-      if (focusedId) await releaseLive(focusedId)
+      if (focusedId) {
+        await releaseLive(focusedId)
+        setFocusedId(null)
+      }
       const data = await postJson<{ state: NodeRuntimeMeta }>('/api/cgc/live/wake', { nodeId })
       updateNodeState(nodeId, data.state)
       setFocusedId(nodeId)

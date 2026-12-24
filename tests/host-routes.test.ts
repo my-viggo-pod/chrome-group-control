@@ -142,4 +142,18 @@ describe('host routes & plugin registration', () => {
     expect(imgRes.headers.get('Content-Type')).toBe('image/webp')
     dispose()
   })
+
+  it('maps NodeNotFoundError to 404 on single-node routes', async () => {
+    const { routes, dispose } = createMockHost()
+    const wake = routes.get('/api/cgc/live/wake')!
+
+    const notFoundRes = (await wake(
+      new Request('http://localhost/api/cgc/live/wake', {
+        method: 'POST',
+        body: JSON.stringify({ nodeId: 'non-existent-node' }),
+      }),
+    )) as Response
+    expect(notFoundRes.status).toBe(404)
+    dispose()
+  })
 })

@@ -25,6 +25,17 @@ import type {
 
 const execFileAsync = promisify(execFile)
 
+export const TAILSCALE_STATUS_TIMEOUT_MS = 5_000
+
+export class NodeNotFoundError extends Error {
+  readonly code = 'NODE_NOT_FOUND'
+
+  constructor(nodeId: string) {
+    super(`Unknown Linux node: ${nodeId}`)
+    this.name = 'NodeNotFoundError'
+  }
+}
+
 export { ApprovalRequiredError, type DispatchInputOptions, type ToolInvoker }
 
 export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
@@ -54,7 +65,12 @@ function normalizeAnsibleHostResults(raw: unknown): AnsibleHostResult[] {
         ok: Boolean(item.ok ?? !item.failed),
         changed: typeof item.changed === 'boolean' ? item.changed : undefined,
         stdout: typeof item.stdout === 'string' ? item.stdout : undefined,
-        error: typeof item.error === 'string' ? item.error : typeof item.msg === 'string' ? item.msg : undefined,
+        error:
+          typeof item.error === 'string'
+            ? item.error
+            : typeof item.msg === 'string'
+              ? item.msg
+              : undefined,
       }))
   }
 
@@ -67,13 +83,20 @@ function normalizeAnsibleHostResults(raw: unknown): AnsibleHostResult[] {
     for (const [host, value] of Object.entries(perHostMap)) {
       if (!value || typeof value !== 'object' || Array.isArray(value)) continue
       const v = value as Record<string, unknown>
-      const failed = Boolean(v.failed) || Number(v.failures ?? 0) > 0 || Number(v.unreachable ?? 0) > 0
+      const failed =
+        Boolean(v.failed) || Number(v.failures ?? 0) > 0 || Number(v.unreachable ?? 0) > 0
       entries.push({
         host,
         ok: typeof v.ok === 'boolean' ? v.ok && !failed : !failed,
-        changed: typeof v.changed === 'boolean' ? v.changed : Number(v.changed ?? 0) > 0 || undefined,
+        changed:
+          typeof v.changed === 'boolean' ? v.changed : Number(v.changed ?? 0) > 0 || undefined,
         stdout: typeof v.stdout === 'string' ? v.stdout : undefined,
-        error: typeof v.msg === 'string' ? v.msg : typeof v.stderr === 'string' ? v.stderr : undefined,
+        error:
+          typeof v.msg === 'string'
+            ? v.msg
+            : typeof v.stderr === 'string'
+              ? v.stderr
+              : undefined,
       })
     }
     return entries
@@ -94,6 +117,8 @@ export class ChromeGroupControlService {
   private readonly snapshots = new SnapshotStore()
   private readonly leases: LiveStreamLeaseManager
   private readonly dispatcher: InputDispatcher
+  private lastInventorySyncAt?: string
+  private lastInventorySyncError?: string
 
   constructor(
     private readonly config: ChromeGroupControlConfig,
@@ -137,6 +162,8 @@ export class ChromeGroupControlService {
       maxActiveDecoders: this.leases.getEffectiveCap(),
       broadcastRequireApproval: this.config.broadcastRequireApproval,
       preview: this.previewCfg,
+      lastInventorySyncAt: this.lastInventorySyncAt,
+      lastInventorySyncError: this.lastInventorySyncError,
     }
   }
 
@@ -147,16 +174,17 @@ export class ChromeGroupControlService {
   /**
    * Refresh fleet inventory from local Tailscale status filtered by `config.tailscaleTag`,
    * resolving MagicDNS hostnames for SSH and Glass preview endpoints.
-   * Gracefully preserves static configured nodes if `tailscale` CLI is unavailable.
+   * Records sync timestamp/error for observability and preserves static configured nodes on failure.
    */
   async refreshFleetInventory(): Promise<NodeWithMeta[]> {
     try {
       const { stdout } = await execFileAsync('tailscale', ['status', '--json'], {
-        timeout: 5_000,
+        timeout: TAILSCALE_STATUS_TIMEOUT_MS,
       })
       const parsed = JSON.parse(stdout) as { Peer?: Record<string, TailscalePeer> }
       const peers = Object.values(parsed.Peer ?? {})
       const requiredTag = this.config.tailscaleTag
+      const discoveredIds = new Set<string>()
 
       for (const peer of peers) {
         if (requiredTag && !peer.Tags?.includes(requiredTag)) continue
@@ -166,6 +194,7 @@ export class ChromeGroupControlService {
         if (!host) continue
 
         const id = peer.HostName || host.split('.')[0]
+        discoveredIds.add(id)
         const existing = this.nodes.find((n) => n.id === id || n.tailscaleHost === host)
         if (existing) {
           existing.tailscaleHost = host
@@ -184,8 +213,22 @@ export class ChromeGroupControlService {
           this.states.set(discovered.id, this.createInitialState(discovered.id))
         }
       }
-    } catch {
-      // Fallback cleanly to configured inventory when Tailscale CLI is absent or offline
+
+      // Prune stale dynamically-discovered nodes and free their cached snapshots
+      for (let i = this.nodes.length - 1; i >= 0; i--) {
+        const node = this.nodes[i]
+        if (node.group === 'discovered' && !discoveredIds.has(node.id)) {
+          this.nodes.splice(i, 1)
+          this.states.delete(node.id)
+          this.snapshots.delete(node.id)
+          this.leases.release(node.id)
+        }
+      }
+
+      this.lastInventorySyncAt = new Date().toISOString()
+      this.lastInventorySyncError = undefined
+    } catch (err) {
+      this.lastInventorySyncError = err instanceof Error ? err.message : String(err)
     }
     return this.listNodes()
   }
@@ -296,7 +339,34 @@ export class ChromeGroupControlService {
           })
 
       const hosts = normalizeAnsibleHostResults(raw)
-      const ok = hosts.length > 0 ? hosts.every((h) => h.ok) : true
+      if (hosts.length === 0) {
+        const explicitOk =
+          raw !== null &&
+          typeof raw === 'object' &&
+          !Array.isArray(raw) &&
+          (raw as Record<string, unknown>).ok === true &&
+          !(raw as Record<string, unknown>).failed
+        if (!explicitOk) {
+          return {
+            ok: false,
+            checkMode,
+            hosts: [
+              {
+                host: request.groupOrHosts,
+                ok: false,
+                error:
+                  typeof raw === 'string' && raw.trim().length > 0
+                    ? raw
+                    : 'Unrecognized or empty Ansible response',
+              },
+            ],
+            raw,
+          }
+        }
+        return { ok: true, checkMode, hosts: [], raw }
+      }
+
+      const ok = hosts.every((h) => h.ok)
       return { ok, checkMode, hosts, raw }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -312,10 +382,7 @@ export class ChromeGroupControlService {
    * Recover an unresponsive Chrome instance declaratively via the repository's
    * `chrome-fleet-ops.yml` playbook instead of blind GUI clicks.
    */
-  async recoverChromeNode(
-    target: string,
-    checkMode = false,
-  ): Promise<AnsibleBatchResult> {
+  async recoverChromeNode(target: string, checkMode = false): Promise<AnsibleBatchResult> {
     return this.execAnsibleBatch({
       groupOrHosts: target,
       playbook: 'deploy/ansible/playbooks/chrome-fleet-ops.yml',
@@ -340,7 +407,7 @@ export class ChromeGroupControlService {
 
   private findNodeOrThrow(nodeId: string): LinuxNode {
     const node = this.nodes.find((n) => n.id === nodeId)
-    if (!node) throw new Error(`Unknown Linux node: ${nodeId}`)
+    if (!node) throw new NodeNotFoundError(nodeId)
     return node
   }
 
