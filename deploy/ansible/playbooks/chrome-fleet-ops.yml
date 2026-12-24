@@ -1,0 +1,26 @@
+---
+- name: Batch Chrome Fleet Operations (Restart / Health Check)
+  hosts: all
+  gather_facts: false
+  vars:
+    fleet_action: status
+  tasks:
+    - name: Check Google Chrome and Glass service health
+      ansible.builtin.shell: |
+        pgrep -af google-chrome || true
+        systemctl --user is-active glass || true
+      register: health_out
+      changed_when: false
+      when: fleet_action == "status"
+
+    - name: Print node health summary
+      ansible.builtin.debug:
+        var: health_out.stdout_lines
+      when: fleet_action == "status"
+
+    - name: Restart clean Chrome session cleanly
+      ansible.builtin.shell: |
+        pkill -TERM -f google-chrome || true
+        sleep 2
+        nohup "$HOME/.local/bin/start-clean-chrome.sh" >/tmp/clean-chrome.log 2>&1 &
+      when: fleet_action == "restart"
