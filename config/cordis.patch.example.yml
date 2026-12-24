@@ -58,7 +58,7 @@ plugins:
       command: gemini
       args: ["--experimental-acp"]
 
-  # 4. 挂载 MCP 工具：glass mcp（QUIC/uinput 仿真键鼠）+ ansible-flow-mcp（Linux 批量命令传输）
+  # 4. 挂载 MCP 工具：glass mcp（静态快照 + 按需实时流 + uinput 仿真键鼠）+ ansible-flow-mcp
   - id: mcp-glass
     plugin: "@deepseek-ai/dsh-mcp-client"
     config:
@@ -76,13 +76,19 @@ plugins:
       command: ansible-flow-mcp
       toolLoading: on-demand
 
-  # 5. 挂载 chrome-group-control 插件（sidebar.panellist 整屏切换 + shell.overlay 全屏）
+  # 5. 挂载 chrome-group-control 插件（默认零视频流，点击单机接管按需唤醒 Glass 实时流）
   - id: chrome-group-control
     plugin: "chrome-group-control"
     config:
       tailscaleTag: "tag:chrome-node"
-      maxActiveDecoders: 16
+      maxActiveDecoders: 1
       broadcastRequireApproval: true
+      preview:
+        defaultMode: "zero-stream"
+        snapshotFormat: "webp"
+        snapshotQuality: 75
+        autoSnapshotAfterAction: true
+        liveIdleTimeoutSec: 300
       humanInput:
         bezierSteps: 18
         jitterPx: 2.5

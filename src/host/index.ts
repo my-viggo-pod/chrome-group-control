@@ -7,15 +7,34 @@ export const inject = ['tools', 'webServer']
 
 /**
  * DSH 0.3.x Cordis plugin host entry.
- * Only registers lightweight control JSON routes; NEVER proxies WebRTC/QUIC video streams.
+ * Exposes lightweight JSON control/snapshot/wake/release routes; NEVER proxies video streams.
  */
 export function apply(ctx: any, config: ChromeGroupControlConfig) {
   const service = new ChromeGroupControlService(config, ctx.tools)
   ctx.chromeGroupControl = service
+  ctx.on?.('dispose', () => service.dispose())
 
   registerFleetTools(ctx.tools, service)
 
   ctx.webServer.route('/api/cgc/meta', () => service.getClientMeta())
+
+  ctx.webServer.route('/api/cgc/snapshot', async (req: Request) => {
+    const body = (await req.json()) as { nodeId: string }
+    const state = await service.captureSnapshot(body.nodeId)
+    return { state }
+  })
+
+  ctx.webServer.route('/api/cgc/live/wake', async (req: Request) => {
+    const body = (await req.json()) as { nodeId: string }
+    const state = await service.wakeLiveStream(body.nodeId)
+    return { state }
+  })
+
+  ctx.webServer.route('/api/cgc/live/release', async (req: Request) => {
+    const body = (await req.json()) as { nodeId: string }
+    const state = await service.releaseLiveStream(body.nodeId)
+    return { state }
+  })
 
   ctx.webServer.route('/api/cgc/broadcast', async (req: Request) => {
     const body = (await req.json()) as { nodeIds: string[]; action: any }
