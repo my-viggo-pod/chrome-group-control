@@ -48,4 +48,30 @@ describe('DSH 0.3.x client slot registration', () => {
       component: GroupControlWall,
     })
   })
+
+  it('falls back to direct ctx.slots.register when ctx.slots.inject is absent', () => {
+    const registered: Array<{ options: DshSlotOptions; component: unknown }> = []
+
+    const ctx: CordisClientContext = {
+      slots: {
+        register: vi.fn((options: DshSlotOptions, component: unknown) => {
+          registered.push({ options, component })
+        }),
+      },
+    }
+
+    apply(ctx)
+
+    expect(registered).toHaveLength(2)
+    expect(registered[0]?.options).toEqual({
+      name: 'sidebar.panellist',
+      id: PANEL_ID,
+      label: 'Chrome Group Control',
+      order: 30,
+    })
+    expect(registered[1]?.options).toEqual({
+      name: 'main',
+      key: PANEL_ID,
+    })
+  })
 })

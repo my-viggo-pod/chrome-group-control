@@ -24,8 +24,10 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run unit tests (Vitest)
-        run: npm test
+      - name: Run unit tests (Vitest + Python unittest)
+        run: |
+          npm test
+          python3 -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build plugin
         run: npm run build
@@ -45,7 +47,7 @@ jobs:
               with open(f, "r", encoding="utf-8") as fp:
                   json.load(fp)
 
-          for f in glob.glob("config/*.yml") + glob.glob("deploy/**/*.yml", recursive=True) + ["openspec/config.yaml"]:
+          for f in ["cordis.patch.yml"] + glob.glob("config/*.yml") + glob.glob("deploy/**/*.yml", recursive=True) + ["openspec/config.yaml"]:
               with open(f, "r", encoding="utf-8") as fp:
                   yaml.safe_load(fp)
 

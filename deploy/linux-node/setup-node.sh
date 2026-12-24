@@ -13,6 +13,8 @@ fi
 echo "[1/4] 配置 /dev/uinput 内核虚拟键鼠权限与开机加载（零 DOM 合成）..."
 echo 'uinput' | sudo tee /etc/modules-load.d/uinput.conf >/dev/null
 sudo modprobe uinput
+# 清理旧版 99-uinput.rules，避免字典序覆盖 60-cgc-uinput.rules
+sudo rm -f /etc/udev/rules.d/99-uinput.rules
 echo 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' \
   | sudo tee /etc/udev/rules.d/60-cgc-uinput.rules >/dev/null
 sudo usermod -aG input "$USER"

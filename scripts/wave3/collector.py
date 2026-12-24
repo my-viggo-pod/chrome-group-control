@@ -9,13 +9,25 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
 PROBE_PATH = Path(__file__).resolve().parent / "probe.html"
+MAX_BODY_BYTES = 2 * 1024 * 1024
+RUN_ID_RE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def sanitize_run_id(raw: Any) -> str:
+    text = str(raw if raw is not None else "").strip()
+    if not text or ".." in text or "/" in text or "\\" in text:
+        return "unknown"
+    cleaned = RUN_ID_RE.sub("_", text).strip("._")
+    if not cleaned or ".." in cleaned:
+        return "unknown"
+    return cleaned[:120]
 
 
 def evaluate_payload(payload: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -32,21 +44,57 @@ def evaluate_payload(payload: dict[str, Any]) -> tuple[bool, list[str]]:
         failures.append(f"untrusted events detected: {payload.get('counts')}")
     if bezier.get("monotonicTs") is not True:
         failures.append("mousemove timestamps are not monotonic")
-    if (bezier.get("n") or 0) < 10:
-        failures.append(f"insufficient mousemove samples: {bezier.get('n')}")
-    if (bezier.get("maxJumpPx") or 9999) >= 120:
-        failures.append(f"pointer jump too large: {bezier.get('maxJumpPx')}px")
-    if (bezier.get("totalTurningRad") or 0) <= 0.05:
-        failures.append(f"pointer path too linear (turningRad={bezier.get('totalTurningRad')})")
-    if (bezier.get("linearStepRatio") or 1.0) >= 0.90:
-        failures.append(f"linearStepRatio too high: {bezier.get('linearStepRatio')}")
-    if (keystroke.get("n") or 0) < 5 or (keystroke.get("stdMs") or 0) < 5.0:
+
+    move_n = bezier.get("n")
+    if move_n is None or move_n < 10:
+        failures.append(f"insufficient mousemove samples: {move_n}")
+
+    max_jump = bezier.get("maxJumpPx")
+    if max_jump is None or max_jump >= 120:
+        failures.append(f"pointer jump too large or missing: {max_jump}px")
+
+    turning_rad = bezier.get("totalTurningRad")
+    if turning_rad is None or turning_rad <= 0.05:
+        failures.append(f"pointer path too linear (turningRad={turning_rad})")
+
+    linear_ratio = bezier.get("linearStepRatio")
+    if linear_ratio is None or linear_ratio >= 0.90:
+        failures.append(f"linearStepRatio too high or missing: {linear_ratio}")
+
+    key_n = keystroke.get("n")
+    key_std = keystroke.get("stdMs")
+    if key_n is None or key_n < 5 or key_std is None or key_std < 5.0:
         failures.append(f"keystroke jitter below threshold: {keystroke}")
 
     return (len(failures) == 0, failures)
 
 
+def read_json_body(handler: BaseHTTPRequestHandler) -> tuple[int, dict[str, Any] | str]:
+    raw_len = handler.headers.get("Content-Length")
+    if raw_len is None:
+        return (400, "missing Content-Length header")
+    try:
+        length = int(raw_len)
+    except ValueError:
+        return (400, f"invalid Content-Length: {raw_len!r}")
+    if length < 0:
+        return (400, f"negative Content-Length: {length}")
+    if length > MAX_BODY_BYTES:
+        return (413, f"payload exceeds {MAX_BODY_BYTES} bytes limit")
+
+    raw = handler.rfile.read(length)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        return (400, f"invalid json: {exc}")
+    if not isinstance(payload, dict):
+        return (400, "telemetry payload must be a JSON object")
+    return (200, payload)
+
+
 def make_handler(out_dir: Path, exit_on_first: bool, state: dict[str, Any]):
+    base_resolved = out_dir.resolve()
+
     class CollectorHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             if self.path.split("?", 1)[0] in ("/", "/probe.html"):
@@ -63,17 +111,19 @@ def make_handler(out_dir: Path, exit_on_first: bool, state: dict[str, Any]):
             if self.path.split("?", 1)[0] != "/telemetry":
                 self.send_error(404)
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(min(length, 2 * 1024 * 1024))
-            try:
-                payload = json.loads(raw.decode("utf-8"))
-            except Exception as exc:
-                self.send_error(400, f"invalid json: {exc}")
-                return
 
-            run_id = str((payload.get("env") or {}).get("runId") or "unknown").replace("/", "_")
+            status_code, body_or_err = read_json_body(self)
+            if status_code != 200 or not isinstance(body_or_err, dict):
+                self.send_error(status_code, str(body_or_err))
+                return
+            payload = body_or_err
+
+            run_id = sanitize_run_id((payload.get("env") or {}).get("runId"))
             out_dir.mkdir(parents=True, exist_ok=True)
-            out_file = out_dir / f"{run_id}.json"
+            out_file = (out_dir / f"{run_id}.json").resolve()
+            if not out_file.is_relative_to(base_resolved):
+                self.send_error(400, "invalid runId path")
+                return
             out_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
             ok, failures = evaluate_payload(payload)
@@ -99,7 +149,11 @@ def make_handler(out_dir: Path, exit_on_first: bool, state: dict[str, Any]):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Wave 3 zero-CDP telemetry collector")
-    parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind address (default: 127.0.0.1; pass Tailscale IP for cross-node tests)",
+    )
     parser.add_argument("--port", type=int, default=18443, help="Bind port (default: 18443)")
     parser.add_argument(
         "--out-dir",
