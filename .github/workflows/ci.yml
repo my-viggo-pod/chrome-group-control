@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests (Vitest)
+        run: npm test
+
+      - name: Build plugin
+        run: npm run build
+
+      - name: Shell script syntax check
+        run: bash -n deploy/linux-node/setup-node.sh
+
+      - name: Validate JSON, YAML, anti-detection and secret guardrails
+        run: |
+          python3 - << 'EOF'
+          import glob, json, re, yaml
+
+          for f in ["package.json", "tsconfig.json"]:
+              with open(f, "r", encoding="utf-8") as fp:
+                  json.load(fp)
+
+          for f in glob.glob("config/*.yml") + glob.glob("deploy/**/*.yml", recursive=True) + ["openspec/config.yaml"]:
+              with open(f, "r", encoding="utf-8") as fp:
+                  yaml.safe_load(fp)
+
+          secret_re = re.compile(r"(github_pat_|ghp_|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|tskey-auth-)")
+          cdp_re = re.compile(r"(--remote-debugging-port|--enable-automation)")
+
+          for f in glob.glob("src/**/*", recursive=True) + glob.glob("deploy/**/*", recursive=True) + glob.glob("config/**/*", recursive=True):
+              if not f.endswith((".ts", ".tsx", ".sh", ".yml", ".yaml", ".json")):
+                  continue
+              with open(f, "r", encoding="utf-8") as fp:
+                  text = fp.read()
+              assert not secret_re.search(text), f"Secret token pattern found in {f}"
+              assert not cdp_re.search(text), f"Banned CDP automation flag found in {f}"
+          print("All static guardrails passed.")
+          EOF
