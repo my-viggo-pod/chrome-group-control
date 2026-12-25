@@ -18,6 +18,11 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
@@ -26,45 +31,12 @@ jobs:
 
       - name: Run unit tests (Vitest + Python unittest)
         run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet "pyyaml==6.0.2"
           npm test
           python3 -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build plugin
         run: npm run build
 
-      - name: Shell & Python script syntax check
-        run: |
-          bash -n deploy/linux-node/setup-node.sh
-          bash -n scripts/wave3/bench-wake-release.sh
-          python3 -m py_compile scripts/wave3/collector.py
-
-      - name: Validate JSON, YAML, anti-detection and secret guardrails
-        run: |
-          python3 - << 'EOF'
-          import glob, json, re, yaml
-
-          for f in ["package.json", "tsconfig.json"]:
-              with open(f, "r", encoding="utf-8") as fp:
-                  json.load(fp)
-
-          for f in ["cordis.patch.yml"] + glob.glob("config/*.yml") + glob.glob("deploy/**/*.yml", recursive=True) + ["openspec/config.yaml"]:
-              with open(f, "r", encoding="utf-8") as fp:
-                  yaml.safe_load(fp)
-
-          secret_re = re.compile(r"(github_pat_|ghp_|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|tskey-auth-)")
-          cdp_re = re.compile(r"(--remote-debugging-port|--enable-automation)")
-
-          for f in (
-              glob.glob("src/**/*", recursive=True)
-              + glob.glob("deploy/**/*", recursive=True)
-              + glob.glob("config/**/*", recursive=True)
-              + glob.glob("scripts/**/*", recursive=True)
-          ):
-              if not f.endswith((".ts", ".tsx", ".sh", ".yml", ".yaml", ".json", ".py", ".html")):
-                  continue
-              with open(f, "r", encoding="utf-8") as fp:
-                  text = fp.read()
-              assert not secret_re.search(text), f"Secret token pattern found in {f}"
-              assert not cdp_re.search(text), f"Banned CDP automation flag found in {f}"
-          print("All static guardrails passed.")
-          EOF
+      - name: Run unified syntax, JSON/YAML & hygiene guardrails
+        run: python3 scripts/verify-hygiene.py --require-dist
