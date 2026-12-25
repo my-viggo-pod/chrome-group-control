@@ -1,23 +1,29 @@
 schema: spec-driven
 
 context: |
-  Project: chrome-group-control
-  Architecture: Base 1 + Plan A
-  - Web Frontend & Backend Base: Official DeepSeek Harness (`dsh web`, `>=0.3.0-rc.1`) customized Cordis microkernel in TypeScript, preserving native chat UI while adding a single `sidebar.panellist` toggle button for full-screen preview wall switching and `shell.overlay` focus mode.
-  - Model Decoupling: Zero hard dependency on DeepSeek models; supports Claude / Gemini / OpenAI API protocols, native CLI subscriptions (`dsh-subagent-claude-code`, `dsh-subagent-codex`), and ACP (`dsh-subagent-acp`).
-  - Networking & Batch Execution: Open-source Tailscale (or self-hosted Headscale) mesh + Ansible batch Linux command transport via `ansible-flow-mcp` and playbooks.
-  - Anti-Detection Chrome Control & Streaming: Pure Google Chrome on Linux (NO `--remote-debugging-port`, NO WebDriver, NO DOM event synthesis), Linux kernel `/dev/uinput` human-like hardware input simulation, and `Ntarasiuk/glass` (QUIC/WebTransport + WebRTC fallback + WebCodecs `OffscreenCanvas`).
-  - Reuse Rule: Prioritize adopting mature open-source components when deviation <= 30%; only write thin TypeScript glue code.
+  Project: chrome-group-control (v2 Production Control Plane Architecture)
+  Engineering Standard: Production maturity, fault tolerance, observability, and security isolation over "fastest to ship" shortcuts.
+
+  Locked Production Stack:
+  - Networking & Zero-Trust Mesh: Self-hosted Headscale `0.29.x` (pinned `v0.29.9`, SQLite + Litestream) + >=2 standalone `derper` relays (TCP/443, UDP/3478, no CDN proxy, fail-closed verify). Explicit HuJSON `grants` enforcing 4-tag isolation (`tag:controller`, `tag:chrome-node`, `tag:operator`, `tag:ops`), denying all `chrome-node` lateral traffic and all `operator -> chrome-node` direct traffic.
+  - Independent Control Plane (Cloud 7x24 `tag:controller`): Standalone Go/Rust daemon + PostgreSQL (`nodes`, `leases`, `tasks` via `SELECT ... FOR UPDATE SKIP LOCKED`, monotonic `fence_token BIGINT`, immutable `audit_logs`), Outbound-Only mTLS/gRPC (tuned Keepalive + bounded per-node backpressure) or NATS JetStream, static WebP frame cache (`GET /api/v1/nodes/{id}/frame?v=...`), versioned REST/gRPC API, and standalone Streamable HTTP MCP server.
+  - Linux Node Runtime (`tag:chrome-node`): Outbound Node Agent (zero inbound ports, `highest_seen_token` fencing, 5s Lease renew, 2-5s local monotonic modifier dead-man's timer, normalized `(nx, ny)` Bezier human-like input) + Selkies `v2.3.1` (MPL-2.0 Rust single binary bound strictly to `127.0.0.1`, Computer Use & Operator APIs for input + on-demand single WebP frame capture only, ZERO continuous/real-time video streaming) + pure `google-chrome-stable` with isolated `--user-data-dir` (zero CDP / zero `--enable-automation`).
+  - Thin Operator & AI Client: `@deepseek-ai/dsh@0.3.0-rc.4` + Node `^24.22.3 || >=26.13.1` Headless `dsh web` (systemd RSS watchdog, no Desktop auto-update), plugin `engines.dsh: ">=0.3.0-rc.4 <0.4.0-0"`, zero in-process fleet state or credentials, Streamable HTTP MCP client, `sidebar.panellist` wall rendering static `<img>` WebP frames only.
+  - Infra Ops & Audit Plane (`tag:ops`): Ansible AWX + Receptor (or SaltStack) for OS/Chrome/Agent/Selkies canary lifecycle & A/B rollback; Teleport for audited break-glass SSH with short-lived CA certs and session recording.
+
+  Explicitly Retired Components (DO NOT REINTRODUCE):
+  - `Ntarasiuk/glass` (1-star solo Beta), `ansible-flow-mcp` (v0.1.3), in-process DSH fleet state, stdio MCP for fleet control, and continuous/real-time video streaming.
 
 rules:
   proposal:
-    - Explicitly state which open-source components are adopted unchanged vs wrapped.
-    - Never propose routing raw video streams through `dsh-host-webserver`.
-    - Never propose enabling CDP or DOM synthetic events on production target Chrome instances.
+    - Explicitly document the security, fault-tolerance, and maturity rationale for every component.
+    - Never propose hosting core fleet state or credentials inside DSH.
+    - Never propose enabling continuous/real-time video streaming or exposing Selkies outside `127.0.0.1`.
+    - Never propose enabling CDP or DOM synthetic events on production Chrome instances.
   specs:
     - Use `### Requirement: <Name>` with RFC 2119 keywords (SHALL, MUST, SHOULD).
     - Every requirement MUST include at least one `#### Scenario: <Name>` using GIVEN/WHEN/THEN/AND bullets.
   design:
-    - Separate Control Plane (Cordis RPC + MCP), Execution Plane (Tailscale + Ansible + uinput), and Media Plane (direct QUIC/WebTransport/WebRTC).
+    - Strictly separate Network Mesh (Headscale 0.29.x), Control Plane (PostgreSQL + Daemon), Node Runtime (Outbound Agent + loopback Selkies + pure Chrome), Thin Client (DSH 0.3.0-rc.4), and Infra/Audit Plane (AWX/Teleport).
   tasks:
-    - Group tasks by deliverable layer and keep each item independently verifiable.
+    - Group tasks into verifiable Waves with explicit exit criteria and zero MVP shortcuts.
