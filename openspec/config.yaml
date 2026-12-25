@@ -1,0 +1,23 @@
+schema: spec-driven
+
+context: |
+  Project: chrome-group-control
+  Architecture: Base 1 + Plan A
+  - Web Frontend & Backend Base: Official DeepSeek Harness (`dsh web`, `>=0.3.0-rc.1`) customized Cordis microkernel in TypeScript, preserving native chat UI while adding a single `sidebar.panellist` toggle button for full-screen preview wall switching and `shell.overlay` focus mode.
+  - Model Decoupling: Zero hard dependency on DeepSeek models; supports Claude / Gemini / OpenAI API protocols, native CLI subscriptions (`dsh-subagent-claude-code`, `dsh-subagent-codex`), and ACP (`dsh-subagent-acp`).
+  - Networking & Batch Execution: Open-source Tailscale (or self-hosted Headscale) mesh + Ansible batch Linux command transport via `ansible-flow-mcp` and playbooks.
+  - Anti-Detection Chrome Control & Streaming: Pure Google Chrome on Linux (NO `--remote-debugging-port`, NO WebDriver, NO DOM event synthesis), Linux kernel `/dev/uinput` human-like hardware input simulation, and `Ntarasiuk/glass` (QUIC/WebTransport + WebRTC fallback + WebCodecs `OffscreenCanvas`).
+  - Reuse Rule: Prioritize adopting mature open-source components when deviation <= 30%; only write thin TypeScript glue code.
+
+rules:
+  proposal:
+    - Explicitly state which open-source components are adopted unchanged vs wrapped.
+    - Never propose routing raw video streams through `dsh-host-webserver`.
+    - Never propose enabling CDP or DOM synthetic events on production target Chrome instances.
+  specs:
+    - Use `### Requirement: <Name>` with RFC 2119 keywords (SHALL, MUST, SHOULD).
+    - Every requirement MUST include at least one `#### Scenario: <Name>` using GIVEN/WHEN/THEN/AND bullets.
+  design:
+    - Separate Control Plane (Cordis RPC + MCP), Execution Plane (Tailscale + Ansible + uinput), and Media Plane (direct QUIC/WebTransport/WebRTC).
+  tasks:
+    - Group tasks by deliverable layer and keep each item independently verifiable.

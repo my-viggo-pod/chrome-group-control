@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.DS_Store
+coverage/
+.chrome-profiles/
+__pycache__/
+*.pyc
+deploy/ansible/inventory.tailscale.yml
+config/cordis.patch.yml

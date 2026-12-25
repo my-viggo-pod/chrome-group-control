@@ -1,0 +1,218 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, Pack & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet "pyyaml==6.0.2"
+
+      - name: Resolve version & validate tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            if [[ "${TAG_VERSION}" != "${PKG_VERSION}" ]]; then
+              echo "::error::Tag version (${TAG_VERSION}) does not match package.json version (${PKG_VERSION})."
+              exit 1
+            fi
+          else
+            echo "tag=v${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean build
+        run: |
+          rm -rf dist
+          npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run Vitest suite
+        env:
+          CI: "true"
+        run: npm test
+
+      - name: Run Python unittest suite
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run unified syntax, JSON/YAML & hygiene guardrails
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-hygiene.py --require-dist
+
+      - name: Pack tarball & verify contents
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL="$(npm pack --silent | tail -n 1)"
+          if [[ ! -f "$TARBALL" ]]; then
+            echo "::error::Expected tarball not found: ${TARBALL}"
+            exit 1
+          fi
+          sha256sum "$TARBALL" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "tarball=${TARBALL}" >> "$GITHUB_OUTPUT"
+
+          LISTING="$(tar -tzf "$TARBALL")"
+          echo "$LISTING"
+
+          for req in \
+            "package/package.json" \
+            "package/dist/host/index.js" \
+            "package/dist/host/index.d.ts" \
+            "package/dist/client/index.js" \
+            "package/dist/client/index.d.ts" \
+            "package/cordis.patch.yml" \
+            "package/config/cordis.patch.example.yml" \
+            "package/README.md" \
+            "package/README.zh-CN.md" \
+            "package/LICENSE" \
+            "package/CHANGELOG.md"; do
+            if ! grep -qxF "$req" <<< "$LISTING"; then
+              echo "::error::Missing required file in tarball: ${req}"
+              exit 1
+            fi
+          done
+
+          if grep -qE '^package/(openspec/|tests/|\.env(\.|$)|\.github/|\.git/)' <<< "$LISTING"; then
+            echo "::error::Forbidden files leaked into tarball."
+            exit 1
+          fi
+
+      - name: Validate package with publint
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: npx --yes publint@0.3.25 --strict "$TARBALL"
+
+      - name: Extract CHANGELOG.md section for version
+        id: changelog
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.pkg_version }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          FOUND="false"
+
+          if [[ -f "CHANGELOG.md" ]]; then
+            awk -v ver="$VERSION" '
+              BEGIN {
+                in_section = 0
+                ver_re = ver
+                gsub(/[.^$*+?()\[\]{}|\\]/, "\\\\&", ver_re)
+                header_re = "^##[[:space:]]+\\[?v?" ver_re "\\]?([^0-9A-Za-z.-]|$)"
+              }
+              $0 ~ header_re {
+                in_section = 1
+                next
+              }
+              in_section && $0 ~ "^##[[:space:]]+" {
+                exit
+              }
+              in_section {
+                print
+              }
+            ' CHANGELOG.md > "$NOTES_FILE"
+
+            if grep -q '[^[:space:]]' "$NOTES_FILE"; then
+              FOUND="true"
+            fi
+          fi
+
+          if [[ "$FOUND" == "true" ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "body_path=${NOTES_FILE}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No matching CHANGELOG.md section found for ${VERSION}; falling back to auto-generated release notes."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            rm -f "$NOTES_FILE"
+          fi
+
+      - name: Create GitHub Release (with CHANGELOG notes)
+        if: >-
+          github.event_name == 'push' &&
+          startsWith(github.ref, 'refs/tags/v') &&
+          steps.changelog.outputs.found == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: ${{ steps.changelog.outputs.body_path }}
+          files: |
+            ${{ steps.pack.outputs.tarball }}
+            SHA256SUMS.txt
+          draft: false
+          prerelease: false
+
+      - name: Create GitHub Release (auto-generated notes fallback)
+        if: >-
+          github.event_name == 'push' &&
+          startsWith(github.ref, 'refs/tags/v') &&
+          steps.changelog.outputs.found != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            ${{ steps.pack.outputs.tarball }}
+            SHA256SUMS.txt
+          draft: false
+          prerelease: false
+
+      - name: Dry-run summary
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PKG_VERSION: ${{ steps.version.outputs.pkg_version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          CHANGELOG_FOUND: ${{ steps.changelog.outputs.found }}
+        run: |
+          {
+            echo "### Release Verification Dry Run"
+            echo "- **Version:** \`${PKG_VERSION}\`"
+            echo "- **Tarball:** \`${TARBALL}\`"
+            echo "- **CHANGELOG section found:** \`${CHANGELOG_FOUND}\`"
+            echo "- **GitHub Release:** skipped on manual \`workflow_dispatch\` (push a \`v*.*.*\` tag to publish)"
+          } >> "$GITHUB_STEP_SUMMARY"

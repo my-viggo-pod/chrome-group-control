@@ -1,0 +1,14 @@
+# 复制为 deploy/ansible/inventory.tailscale.yml（已在 .gitignore 中忽略）
+all:
+  vars:
+    ansible_user: ubuntu
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+  children:
+    batch-a:
+      hosts:
+        linux-01:
+          ansible_host: linux-01.tailnet.ts.net
+          chrome_profile: node-01
+        linux-02:
+          ansible_host: linux-02.tailnet.ts.net
+          chrome_profile: node-02

@@ -1,0 +1,105 @@
+# 复制为 $DSH_HOME/profiles/web/cordis.patch.yml 后按需填写凭据
+# 启动方式: npx @deepseek-ai/dsh web
+
+plugins:
+  # 1. 多模型 API 直连（彻底脱离 DeepSeek 绑定）
+  - id: provider-anthropic
+    config:
+      provider: anthropic-main
+      displayName: Claude API
+      api: anthropic-messages
+      baseURL: https://api.anthropic.com
+      credential: ${credential:ANTHROPIC_API_KEY}
+      models:
+        - id: claude-sonnet-4-6
+          inputModalities: [text, image]
+
+  - id: provider-gemini
+    config:
+      provider: gemini-main
+      displayName: Gemini API
+      api: google-generative-ai
+      baseURL: https://generativelanguage.googleapis.com/v1beta
+      credential: ${credential:GEMINI_API_KEY}
+      models:
+        - id: gemini-3.1-pro-preview
+          inputModalities: [text, image]
+
+  - id: provider-openai
+    config:
+      provider: openai-main
+      displayName: OpenAI / Codex API
+      api: openai-responses
+      baseURL: https://api.openai.com/v1
+      credential: ${credential:OPENAI_API_KEY}
+      models:
+        - id: gpt-5.3-codex
+          inputModalities: [text, image]
+
+  # 2. 禁止后台辅助任务隐式回落到 DeepSeek Flash
+  - id: auxiliary-model-session-title
+    config:
+      model: primary
+  - id: auxiliary-model-timeline
+    config:
+      model: primary
+
+  # 3. 接入本机 Harness CLI 订阅额度（Claude Code / Codex / Gemini CLI via ACP）
+  - id: subagent-claude-code
+    config:
+      permissionMode: auto
+  - id: subagent-codex
+    config:
+      permissionMode: auto
+  - id: subagent-acp-gemini
+    plugin: "@deepseek-ai/dsh-subagent-acp"
+    config:
+      name: gemini_cli
+      command: gemini
+      args: ["--experimental-acp"]
+
+  # 4. 挂载 MCP 工具：glass mcp（静态快照 + 按需实时流 + uinput 仿真键鼠）+ ansible-flow-mcp
+  - id: mcp-glass
+    plugin: "@deepseek-ai/dsh-mcp-client"
+    config:
+      serverName: glass
+      transport: stdio
+      command: glass
+      args: ["mcp"]
+      toolLoading: on-demand
+
+  - id: mcp-ansible-fleet
+    plugin: "@deepseek-ai/dsh-mcp-client"
+    config:
+      serverName: ansible_fleet
+      transport: stdio
+      command: ansible-flow-mcp
+      toolLoading: on-demand
+
+  # 5. 挂载 chrome-group-control 插件（默认零视频流，点击单机接管按需唤醒 Glass 实时流）
+  - id: chrome-group-control
+    plugin: "chrome-group-control"
+    config:
+      tailscaleTag: "tag:chrome-node"
+      maxActiveDecoders: 1
+      broadcastRequireApproval: true
+      preview:
+        defaultMode: "zero-stream"
+        snapshotFormat: "webp"
+        snapshotQuality: 75
+        autoSnapshotAfterAction: true
+        liveIdleTimeoutSec: 300
+      humanInput:
+        bezierSteps: 18
+        jitterPx: 2.5
+        keyHoldMinMs: 42
+        keyHoldMaxMs: 118
+      nodes:
+        - id: linux-01
+          label: "Node-01"
+          tailscaleHost: "linux-01.tailnet.ts.net"
+          glassUrl: "https://linux-01.tailnet.ts.net:7443"
+          width: 1920
+          height: 1080
+          group: "batch-a"
+          ansibleUser: "ubuntu"
