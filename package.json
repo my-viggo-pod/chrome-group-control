@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/my-viggo-pod/chrome-group-control.git"
+    "url": "git+https://github.com/cycliclab/chrome-group-control.git"
   },
-  "homepage": "https://github.com/my-viggo-pod/chrome-group-control#readme",
+  "homepage": "https://github.com/cycliclab/chrome-group-control#readme",
   "bugs": {
-    "url": "https://github.com/my-viggo-pod/chrome-group-control/issues"
+    "url": "https://github.com/cycliclab/chrome-group-control/issues"
   },
   "main": "./dist/host/index.js",
   "types": "./dist/host/index.d.ts",

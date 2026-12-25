@@ -6,8 +6,8 @@
 基于 Tailscale + Ansible + `/dev/uinput` + `Ntarasiuk/glass` 编排纯净 Linux Chrome 节点集群——零 CDP、零 DeepSeek 模型强绑定、默认零视频流。
 
 <p>
-  <a href="https://github.com/my-viggo-pod/chrome-group-control/actions/workflows/ci.yml"><img src="https://github.com/my-viggo-pod/chrome-group-control/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/my-viggo-pod/chrome-group-control/releases"><img src="https://img.shields.io/github/v/release/my-viggo-pod/chrome-group-control?include_prereleases&color=bc9bff" alt="Releases" /></a>
+  <a href="https://github.com/cycliclab/chrome-group-control/actions/workflows/ci.yml"><img src="https://github.com/cycliclab/chrome-group-control/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/cycliclab/chrome-group-control/releases"><img src="https://img.shields.io/github/v/release/cycliclab/chrome-group-control?include_prereleases&color=bc9bff" alt="Releases" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.19.0-18181b?logo=node.js&logoColor=white" alt="Node.js >= 22.19.0" />
   <img src="https://img.shields.io/badge/dsh-0.3.x%20Cordis-18181b" alt="DSH 0.3.x Cordis" />
   <img src="https://img.shields.io/badge/anti--detection-Zero--CDP%20%2F%20uinput-18181b" alt="Zero-CDP / uinput" />
@@ -54,7 +54,7 @@ flowchart LR
 ### 1. 构建插件
 
 ```bash
-git clone https://github.com/my-viggo-pod/chrome-group-control.git
+git clone https://github.com/cycliclab/chrome-group-control.git
 cd chrome-group-control
 npm install
 npm run build
