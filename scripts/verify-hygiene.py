@@ -153,7 +153,7 @@ def check_hygiene(root_dir: Path = REPO_ROOT, require_dist: bool = False) -> lis
         ["dist", "src", "scripts", "deploy", "config", "cordis.patch.yml", "package.json"],
         require_dist=require_dist,
     )
-    doc_files = iter_text_files(root_dir, ["README.md", "CHANGELOG.md"], require_dist=False)
+    doc_files = iter_text_files(root_dir, ["README.md", "README.zh-CN.md", "CHANGELOG.md"], require_dist=False)
 
     code_set = set(code_files)
     all_files = code_files + [fp for fp in doc_files if fp not in code_set]

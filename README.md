@@ -1,88 +1,156 @@
-# chrome-group-control
+<div align="center">
 
-基于 **DeepSeek Harness（`dsh web` `>=0.3.0-rc.1 <0.4.0` 定制 Cordis 微内核）** + **开源 Tailscale** + **Ansible 批量命令传输** + **`Ntarasiuk/glass`（QUIC/WebTransport + `/dev/uinput` 仿真键鼠）** 的 N 台 Linux Google Chrome 零检测群控与按需预览插件（`v0.1.0` · MIT）。
+# Chrome Group Control
 
-## 架构定位（底座 1 + 方案 A）
+**N-node Linux Chrome anti-detection group control & zero-stream preview plugin for DeepSeek Harness.**<br />
+Orchestrate pure Linux Chrome fleets over Tailscale + Ansible + `/dev/uinput` + `Ntarasiuk/glass` — with zero CDP, zero DeepSeek model lock-in, and zero idle video streaming.
 
-- **零改上游底座与双插槽挂载**：直接运行官方 `npx @deepseek-ai/dsh web`（0 改上游源码），保留原生聊天界面；客户端通过 `ctx.slots.inject` 在 `sidebar.panellist` 注册 16px `GroupControlIcon` 入口，并在带键 `main` 槽位挂载 `GroupControlWall`（含 macOS `data-window-drag` / `no-drag` 与 `88px` 红绿灯避让）。
-- **彻底去 DeepSeek 模型绑定**：通过 `config/cordis.patch.example.yml` 原生接入 Claude / Gemini / OpenAI 4 协议 API（将 `auxiliary-model-*` 显式覆盖为 `primary`），并通过官方 `dsh-subagent-claude-code`、`dsh-subagent-codex`、`dsh-subagent-acp` 消费本机 CLI 订阅额度。
-- **默认零视频流 + 按需单节点实时接管**：默认仅渲染轻量状态卡片与动作后静态 WebP 快照（`/api/cgc/meta` 严禁内联 base64，`SnapshotStore` 单帧上限 `2 MiB`）；仅在人工点击“实时接管”时按需唤醒单节点 `Ntarasiuk/glass` QUIC/WebTransport 直连流（默认 `maxActiveDecoders: 1`、`liveIdleTimeoutSec: 300`），退出、卸载或 `beforeunload` 时立即释放，**严禁经 `dsh-host-webserver` 代理任何视频流**。
-- **零 CDP / 零 DOM 合成反检测**：受控 Linux 节点运行无头 `labwc`（`WLR_BACKENDS=headless,libinput`）与纯净 `google-chrome-stable`（严禁 `--remote-debugging-port` 与 `--enable-automation`），全部交互经由 Linux 内核 `/dev/uinput` 虚拟 HID 注入（`event.isTrusted === true`），并具备贝塞尔轨迹、随机键击驻留、`AbortController` 超时联动与 `finally` 修饰键释放保护。
-- **Tailscale + Ansible 集群编排**：节点加入同一 Tailnet（支持官方 Tailscale 或自建 Headscale），后端启动时异步刷新 Tailscale 清单并经 `ansible-flow-mcp` 执行 `batch-a` 批量运维与 `cgc_recover_chrome` 实例恢复。
+<p>
+  <a href="https://github.com/my-viggo-pod/chrome-group-control/actions/workflows/ci.yml"><img src="https://github.com/my-viggo-pod/chrome-group-control/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/my-viggo-pod/chrome-group-control/releases"><img src="https://img.shields.io/github/v/release/my-viggo-pod/chrome-group-control?include_prereleases&color=bc9bff" alt="Releases" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D22.19.0-18181b?logo=node.js&logoColor=white" alt="Node.js >= 22.19.0" />
+  <img src="https://img.shields.io/badge/dsh-0.3.x%20Cordis-18181b" alt="DSH 0.3.x Cordis" />
+  <img src="https://img.shields.io/badge/anti--detection-Zero--CDP%20%2F%20uinput-18181b" alt="Zero-CDP / uinput" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b" alt="License: MIT" /></a>
+</p>
 
-## 控制面接口与内置工具
+<p>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-- **Host HTTP 路由（`/api/cgc/*`，Zod 校验 + `403` 审批门禁 + `404`/`500` 分离）**：
-  - `GET /api/cgc/meta`：轻量节点状态元数据（无 base64）
-  - `POST /api/cgc/snapshot` & `GET /api/cgc/snapshot/image`：静态快照抓取与二进制读取（上限 `2 MiB`）
-  - `POST /api/cgc/live/wake` & `POST /api/cgc/live/release`：按需单节点实时流租约唤醒与释放
-  - `POST /api/cgc/broadcast`：归一化坐标群控广播（受 `broadcastRequireApproval` 门禁保护）
-- **内置 LLM / MCP 工具（`src/host/tools.ts`）**：`cgc_list_nodes`、`cgc_snapshot`、`cgc_uinput_act`、`cgc_broadcast_act`、`cgc_ansible_exec`、`cgc_recover_chrome`。
+</div>
 
-## 目录结构
+---
+
+## Why Chrome Group Control?
+
+Traditional browser fleets rely on CDP (`--remote-debugging-port`), WebDriver, or continuous multi-node VNC/WebRTC video streams that trigger anti-bot fingerprints and exhaust host CPU/decoders. **Chrome Group Control** separates control, execution, and media planes cleanly on top of official `@deepseek-ai/dsh`:
+
+- **Official DSH 0.3.x Dual-Half Plugin** — Zero upstream patches to `@deepseek-ai/dsh`. Preserves the native `dsh web` chat workspace while mounting a 16px `GroupControlIcon` in `sidebar.panellist` paired with a keyed `main` canvas slot (`GroupControlWall`) via `ctx.slots.inject`, including macOS frameless titlebar `no-drag` and `88px` clearance.
+- **Zero DeepSeek Model Lock-In** — Configure Claude (`anthropic-messages`), Gemini (`google-generative-ai`), OpenAI (`openai-responses`), official CLI subagents (`dsh-subagent-claude-code`, `dsh-subagent-codex`), or ACP (`dsh-subagent-acp`), with `auxiliary-model-*` routed to `primary`.
+- **Zero-Stream Default + On-Demand Live Takeover** — Renders lightweight status cards and post-action static WebP snapshots (`SnapshotStore` capped at `2 MiB`, zero inline base64 in `/api/cgc/meta`). Single-node live takeover wakes `Ntarasiuk/glass` QUIC/WebTransport (WebRTC fallback) directly from browser to node (`maxActiveDecoders: 1`, `liveIdleTimeoutSec: 300`) and releases on exit, unmount, `beforeunload`, or idle timeout.
+- **Zero-CDP / Zero-DOM Anti-Detection** — Controlled Ubuntu 24.04 nodes run headless `labwc` (`WLR_BACKENDS=headless,libinput`) and pure `google-chrome-stable` with isolated profiles. Every pointer and keyboard action is injected through Linux kernel `/dev/uinput` (`event.isTrusted === true`) with Bezier curves, randomized key hold durations, `AbortController` timeout linkage, and `finally` modifier `key_up` cleanup.
+- **Tailscale Mesh + Ansible Fleet Ops** — Auto-discovers nodes tagged `tag:chrome-node` over Tailscale/Headscale MagicDNS and dispatches declarative OS/Chrome lifecycle maintenance via `ansible-flow-mcp` and `deploy/ansible/` playbooks.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["dsh web Client\n(sidebar.panellist + keyed main slot)"]
+    Host["DSH Host Control Plane\n(/api/cgc/* + 6 LLM/MCP Tools)"]
+    TS["Tailscale / Headscale Mesh\n(tag:chrome-node)"]
+    Node["Ubuntu 24.04 Node (xN)\nheadless labwc + pure Chrome\n/dev/uinput + Ntarasiuk/glass"]
+
+    UI -- "Lightweight JSON RPC + WebP snapshots" --> Host
+    Host -- "Ansible MCP & Glass MCP" --> TS
+    TS --> Node
+    UI -. "On-demand direct QUIC/WebRTC\n(zero proxy through Host)" .-> Node
+```
+
+## Quick Start
+
+Requires **Node.js `>= 22.19.0`**, **DeepSeek Harness `>= 0.3.0-rc.1 < 0.4.0`**, and Ubuntu 24.04 target nodes connected to the same Tailscale/Headscale tailnet.
+
+### 1. Build the Plugin
+
+```bash
+git clone https://github.com/my-viggo-pod/chrome-group-control.git
+cd chrome-group-control
+npm install
+npm run build
+```
+
+### 2. Mount in `dsh web`
+
+```bash
+npx @deepseek-ai/dsh plugin --profile web add .
+# For full multi-model / CLI subagent / MCP configuration, see config/cordis.patch.example.yml
+npx @deepseek-ai/dsh web
+```
+
+### 3. Provision Ubuntu 24.04 Target Nodes
+
+```bash
+bash deploy/linux-node/setup-node.sh node-01
+# Re-login so the `input` group takes effect, then launch pure Chrome:
+~/.local/bin/start-clean-chrome.sh
+```
+
+> **No real credentials included**: `config/cordis.patch.yml` and `deploy/ansible/inventory.tailscale.yml` are git-ignored. Copy from `config/cordis.patch.example.yml` and `deploy/ansible/inventory.tailscale.example.yml` and fill in your own keys and MagicDNS hostnames.
+
+## Control Plane API & MCP Tools
+
+### Host HTTP Routes (`src/host/index.ts`)
+
+| Endpoint | Purpose |
+| :--- | :--- |
+| `GET /api/cgc/meta` | Lightweight fleet inventory, runtime status, decoder budget, and snapshot URLs (zero inline base64) |
+| `POST /api/cgc/snapshot` | Trigger an on-demand static WebP screenshot via `mcp__glass__screenshot` |
+| `GET /api/cgc/snapshot/image` | Serve cached static WebP snapshot bytes (`<= 2 MiB`) or 302 redirect to direct URL |
+| `POST /api/cgc/live/wake` | Wake a single node's direct `Ntarasiuk/glass` stream (evicts oldest lease beyond `maxActiveDecoders`) |
+| `POST /api/cgc/live/release` | Release an active live stream lease immediately back to `zero-stream` |
+| `POST /api/cgc/broadcast` | Fan out normalized `(nx, ny)` `/dev/uinput` actions across selected nodes (`403` without approval when gated) |
+
+### Registered LLM / MCP Tools (`src/host/tools.ts`)
+
+| Tool | Description |
+| :--- | :--- |
+| `cgc_list_nodes` | List registered Linux nodes with Tailscale sync status, resolution, group tag, and live lease state |
+| `cgc_snapshot` | Capture a static WebP snapshot from a target node without starting a live video stream |
+| `cgc_uinput_act` | Dispatch a single-node human-like `/dev/uinput` action (`click`, `move`, `type`, `key`, `hotkey`, `scroll`) |
+| `cgc_broadcast_act` | Concurrently broadcast a normalized action to multiple nodes with `broadcastRequireApproval` gating |
+| `cgc_ansible_exec` | Run declarative Ansible modules or playbooks against a node or group (defaults to `check_mode`) |
+| `cgc_recover_chrome` | Restart unresponsive Chrome instances cleanly via `deploy/ansible/playbooks/chrome-fleet-ops.yml` |
+
+## Zero-CDP Hardware Verification (`scripts/wave3/`)
+
+```bash
+# 1. Start the zero-CDP telemetry collector (binds 127.0.0.1:18443 by default; pass --host <tailscale-ip> for remote nodes)
+python3 scripts/wave3/collector.py --once
+
+# 2. Open http://<collector-ip>:18443/probe.html in pure Chrome on the target node and inject /dev/uinput actions
+#    Asserts: navigator.webdriver === false, event.isTrusted === true, Bezier curve smoothness
+
+# 3. Run 20-cycle live/wake & live/release latency benchmark + remote zero-stream idle CPU (< 1.0%) assertion
+CGC_API="http://127.0.0.1:3080" NODE_ID="linux-01" TARGET_SSH="ubuntu@linux-01.tailnet.ts.net" \
+  bash scripts/wave3/bench-wake-release.sh
+```
+
+## Development & Verification
+
+```bash
+npm run typecheck                                        # TypeScript strict typecheck
+npm test                                                 # Vitest suite (6 files / 21 tests)
+python3 -m unittest discover -s tests -p "test_*.py" -v  # Python unittest suite (2 files / 8 tests)
+npm run build                                            # Compile ESM + .d.ts into dist/
+python3 scripts/verify-hygiene.py --require-dist         # Unified syntax, JSON/YAML, zero-CDP, IP & secret guardrails
+```
+
+## Repository Structure
 
 ```text
 chrome-group-control/
-├── cordis.patch.yml                      # 最小化 DSH 插件注入 patch（由 package.json dsh.bundle.patch 引用）
+├── cordis.patch.yml                      # Minimal DSH bundle patch referenced by package.json
 ├── config/
-│   └── cordis.patch.example.yml          # 多模型 / CLI Subagent / MCP 完整配置模板
-├── openspec/                             # OpenSpec 2.0 规范驱动开发单一事实源
+│   └── cordis.patch.example.yml          # Multi-model / CLI subagent / MCP configuration template
+├── openspec/                             # OpenSpec 2.0 single source of truth
 │   ├── config.yaml
-│   ├── specs/                            # 4 大领域主规约（已合入零流按需预览增量）
-│   └── changes/                          # 活跃变更与归档目录
+│   ├── specs/                            # 4 domain specs (with merged zero-stream preview spec)
+│   └── changes/                          # Active changes & archive directory
 ├── src/
 │   ├── shared/                           # types.ts + schemas.ts (Zod)
 │   ├── host/                             # index.ts, fleet-service.ts, snapshot-store.ts, live-lease-manager.ts, input-dispatcher.ts, human-input.ts, mcp-tools.ts, tools.ts
 │   └── client/                           # index.ts (ctx.slots.inject), GroupControlIcon.tsx, GroupControlWall.tsx
 ├── deploy/
-│   ├── linux-node/setup-node.sh          # Ubuntu 24.04 节点初始化（uinput / headless,libinput / 纯净 Chrome / sysstat）
-│   └── ansible/                          # Tailscale Inventory (batch-a) 与 bootstrap/fleet-ops Playbooks
-├── scripts/wave3/                        # 无 CDP 实机验证套件（probe.html, collector.py, bench-wake-release.sh）
-├── tests/                                # Vitest (6 文件 / 21 用例) + Python unittest (2 文件 / 8 用例)
-└── .github/workflows/                    # ci.yml + release.yml (Node 22)
+│   ├── linux-node/setup-node.sh          # Ubuntu 24.04 provisioning (uinput / headless,libinput / pure Chrome / sysstat)
+│   └── ansible/                          # Tailscale inventory (batch-a) & bootstrap/fleet-ops playbooks
+├── scripts/
+│   ├── verify-hygiene.py                 # Unified CI & Release static guardrail script
+│   └── wave3/                            # Zero-CDP hardware verification harness (probe.html, collector.py, bench-wake-release.sh)
+├── tests/                                # Vitest (6 files / 21 tests) + Python unittest (2 files / 8 tests)
+└── .github/workflows/                    # ci.yml + release.yml (Node 22 + Python 3.12 + publint)
 ```
 
-## 快速开始
-
-1. **安装依赖与构建（Node.js `>=22.19.0`）**：
-   ```bash
-   npm install
-   npm run build
-   ```
-2. **挂载插件并启动 `dsh web`**：
-   ```bash
-   npx @deepseek-ai/dsh plugin --profile web add .
-   # 如需多模型 / CLI 订阅 / MCP 完整配置，参考 config/cordis.patch.example.yml
-   npx @deepseek-ai/dsh web
-   ```
-3. **初始化受控 Ubuntu 24.04 节点**：
-   ```bash
-   bash deploy/linux-node/setup-node.sh node-01
-   # 重新登录使 input 组生效后启动纯净 Chrome：
-   ~/.local/bin/start-clean-chrome.sh
-   ```
-
-## Wave 3 无 CDP 实机验收
-
-```bash
-# 1. 启动零 CDP 遥测采集器（默认监听 127.0.0.1:18443；跨节点测试传入 --host <tailscale-ip>）
-python3 scripts/wave3/collector.py --once
-
-# 2. 在目标节点纯净 Chrome 中打开 http://<collector-ip>:18443/probe.html 并通过 /dev/uinput 注入交互
-
-# 3. 执行 20 轮 live/wake & live/release 延迟压测 + 远端零流空闲 CPU (< 1.0%) 断言
-CGC_API="http://127.0.0.1:3080" NODE_ID="linux-01" TARGET_SSH="ubuntu@linux-01.tailnet.ts.net" \
-  bash scripts/wave3/bench-wake-release.sh
-```
-
-## 本地测试
-
-```bash
-npm run typecheck
-npm test
-python3 -m unittest discover -s tests -p "test_*.py" -v
-```
-
-## 开源协议
+## License
 
 [MIT](LICENSE)

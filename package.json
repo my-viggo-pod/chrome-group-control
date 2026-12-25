@@ -19,6 +19,7 @@
     "cordis.patch.yml",
     "config/cordis.patch.example.yml",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
