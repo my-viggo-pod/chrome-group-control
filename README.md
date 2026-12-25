@@ -38,7 +38,7 @@ chrome-group-control/
 │   ├── linux-node/setup-node.sh          # Ubuntu 24.04 节点初始化（uinput / headless,libinput / 纯净 Chrome / sysstat）
 │   └── ansible/                          # Tailscale Inventory (batch-a) 与 bootstrap/fleet-ops Playbooks
 ├── scripts/wave3/                        # 无 CDP 实机验证套件（probe.html, collector.py, bench-wake-release.sh）
-├── tests/                                # Vitest (6 文件 / 21 用例) + Python unittest (test_collector.py / 4 用例)
+├── tests/                                # Vitest (6 文件 / 21 用例) + Python unittest (2 文件 / 8 用例)
 └── .github/workflows/                    # ci.yml + release.yml (Node 22)
 ```
 

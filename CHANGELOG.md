@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Six LLM / MCP tools in `src/host/tools.ts`: `cgc_list_nodes`, `cgc_snapshot`, `cgc_uinput_act`, `cgc_broadcast_act`, `cgc_ansible_exec`, and `cgc_recover_chrome` (PR #2, PR #8).
 - Ubuntu 24.04 Linux node provisioning script (`deploy/linux-node/setup-node.sh`) and Ansible playbooks (`deploy/ansible/inventory.tailscale.example.yml`, `bootstrap-chrome-node.yml`, `chrome-fleet-ops.yml`) aligned to group `batch-a` (PR #2, PR #6, PR #12).
 - Wave 3 zero-CDP verification harness under `scripts/wave3/` (`probe.html`, `collector.py`, `bench-wake-release.sh`) with automated `navigator.webdriver === false`, `event.isTrusted === true`, Bezier smoothness, wake/release latency, and zero-idle-CPU assertions (PR #12).
-- Automated test suites and CI/Release workflows: Vitest (6 files / 21 tests), Python `unittest` (`tests/test_collector.py`, 4 tests), `.github/workflows/ci.yml`, and `.github/workflows/release.yml` (PR #8, PR #12, PR #14).
+- Automated test suites and CI/Release workflows: Vitest (6 files / 21 tests), Python `unittest` (`tests/test_collector.py`, `tests/test_verify_hygiene.py`, 8 tests), `scripts/verify-hygiene.py`, `.github/workflows/ci.yml`, and `.github/workflows/release.yml` (PR #8, PR #12, PR #14, PR #16).
 
 ### Changed
 
