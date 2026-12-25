@@ -1,12 +1,12 @@
 # Specification: Independent Control Plane Daemon (`control-plane-daemon`)
 
 ## Purpose
-Define the standalone, persistent, 7x24 Control Plane service (`tag:controller`) backed by PostgreSQL that owns fleet inventory, node leases, task scheduling, split-brain fencing, on-demand static WebP frame caching, and versioned REST/gRPC + Streamable HTTP MCP APIs.
+Define the standalone, persistent, 7x24 Control Plane service (`tag:controller`) backed by PostgreSQL that owns fleet inventory, node leases, task scheduling, split-brain fencing, strict unidirectional `role=worker` mTLS command authority, dual-role local execution (`controller-local`), on-demand static WebP frame caching, and versioned REST/gRPC + Streamable HTTP MCP APIs.
 
 ## Requirements
 
 ### Requirement: PostgreSQL Single Source of Truth and Durable Task Queue
-The Control Plane SHALL run as an independent Go or Rust daemon backed by PostgreSQL (never in-process DSH memory or local YAML), persisting `nodes`, `leases`, `tasks`, `frame_metadata`, and immutable `audit_logs`. Batch task claiming MUST use `SELECT ... FOR UPDATE SKIP LOCKED` (and `pg_advisory_xact_lock` where transaction-scoped mutual exclusion is needed), and MUST NOT rely on `LISTEN/NOTIFY` as a durable queue.
+The Control Plane SHALL run as an independent Go or Rust daemon backed by PostgreSQL (never in-process DSH memory or local YAML), persisting `nodes`, `node_leases`, `fleet_tasks`, `node_frames`, and immutable `audit_logs`. Batch task claiming MUST use `SELECT ... FOR UPDATE SKIP LOCKED` (and `pg_advisory_xact_lock` where transaction-scoped mutual exclusion is needed), and MUST NOT rely on `LISTEN/NOTIFY` as a durable queue.
 
 #### Scenario: Control Plane Restart Without Fleet State Loss
 - GIVEN 100 enrolled Linux Chrome nodes and 20 queued or in-flight batch tasks stored in PostgreSQL
@@ -21,6 +21,24 @@ The Control Plane MUST issue a monotonically increasing `fence_token BIGINT` per
 - GIVEN Node `linux-01` holds active `fence_token = 42`
 - WHEN a delayed or split-brain command carrying `fence_token = 41` arrives
 - THEN the command MUST be rejected with a structured fencing violation error and recorded in `audit_logs`.
+
+### Requirement: Strict Unidirectional Command Authority (mTLS `role=worker` RBAC)
+While the underlying mTLS/gRPC socket is initiated outbound by each `tag:chrome-node` to preserve zero inbound node ports, the Control Plane MUST enforce strict unidirectional command authority at the application protocol and mTLS certificate RBAC layer. Any peer authenticated with a `role=worker` certificate SHALL only be permitted to submit its own lease heartbeat, execution receipts for assigned `task_id`s, and on-demand single WebP frames, and MUST be unconditionally denied from issuing control commands, broadcasts, or cross-node inventory queries.
+
+#### Scenario: Worker Reverse-Command Rejection
+- GIVEN a compromised `tag:chrome-node` holds a valid `role=worker` mTLS certificate on an active tunnel socket
+- WHEN the worker attempts to invoke a dispatch, broadcast, or node-listing RPC against the Control Plane
+- THEN the Control Plane MUST reject the request with `PERMISSION_DENIED`
+- AND MUST record the unauthorized attempt in immutable `audit_logs`.
+
+### Requirement: Controller Dual-Role Local Execution Node (`controller-local`)
+The Control Plane host (`tag:controller`) SHALL support running a co-located local `Node Agent + 127.0.0.1 Selkies v2.3.1 + pure Chrome` runtime registered as `controller-local`, communicating strictly over `127.0.0.1` loopback while obeying the exact same `fence_token`, lease, on-demand WebP frame, and audit invariants as remote worker nodes.
+
+#### Scenario: Controller Participating in Fleet Broadcast as `controller-local`
+- GIVEN `controller-local` and 10 remote `tag:chrome-node` workers are enrolled and healthy
+- WHEN an approved broadcast targets `["controller-local", "linux-01", ...]`
+- THEN the Control Plane SHALL dispatch to `controller-local` over `127.0.0.1` loopback in parallel with remote workers
+- AND `controller-local` SHALL return its execution receipt and single WebP frame through the identical task and frame pipeline.
 
 ### Requirement: Application-Level Node Leases and Health Detection
 The Control Plane SHALL maintain application-level node leases modeled on Kubernetes `Lease` (`renew_time` checked every 5s, marking unresponsive nodes unschedulable within 30-90s) rather than waiting for dial or command timeouts.

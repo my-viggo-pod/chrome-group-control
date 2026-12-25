@@ -12,16 +12,16 @@ Every wave below has hard verification gates. No task may be marked complete unt
 ## Wave 2 — Independent Control Plane Daemon, Shared Contracts & PostgreSQL State Machine
 - [ ] **W2.1** Initialize Monorepo directories (`contracts/`, `services/control-plane/`, `services/node-agent/`, `packages/dsh-plugin/`) and PostgreSQL migrations (`nodes`, `node_leases`, `fleet_tasks`, `node_frames`, `audit_logs`).
 - [ ] **W2.2** Implement `SELECT ... FOR UPDATE SKIP LOCKED` batch task worker, monotonic `fence_token BIGINT` allocator, and append-only `audit_logs` writer.
-- [ ] **W2.3** Implement Kubernetes-style application `Lease` sweeper (`5s` check interval, `30-90s` offline transition) and node inventory API.
-- [ ] **W2.4** Implement Outbound-Only Node Agent gateway (mTLS/gRPC bidirectional streaming with aligned Keepalive and per-node bounded backpressure queues, or NATS JetStream durable pull consumers).
+- [ ] **W2.3** Implement Kubernetes-style application `Lease` sweeper (`5s` check interval, `30-90s` offline transition) and node inventory API (including `controller-local` dual-role registration).
+- [ ] **W2.4** Implement Outbound-Only Node Agent gateway (mTLS/gRPC bidirectional streaming with aligned Keepalive and per-node bounded backpressure queues, or NATS JetStream durable pull consumers) enforcing **strict `role=worker` mTLS unidirectional RBAC** (rejecting any worker-initiated control command or cross-node query with `PERMISSION_DENIED` + audit log).
 - [ ] **W2.5** Implement Static WebP Frame Store (TTL-bounded storage + `GET /api/v1/nodes/{id}/frame?v={ver}`), `X-CGC-Protocol-Version` header check, standalone **Streamable HTTP MCP Server** (`/mcp`) with mandatory multi-node broadcast approval gating, and `deploy/control-plane/docker-compose.yml`.
-- [ ] **W2.6 (Wave 2 Exit Gate)** Chaos-test Control Plane restart under active 50-node synthetic load: verify zero state/lease loss, zero stale `fence_token` execution, and slow-node backpressure isolation.
+- [ ] **W2.6 (Wave 2 Exit Gate)** Chaos-test Control Plane restart under active 50-node synthetic load: verify zero state/lease loss, zero stale `fence_token` execution, slow-node backpressure isolation, `role=worker` reverse-command rejection, and `controller-local` loopback participation.
 
 ## Wave 3 — Outbound Node Agent, Loopback Selkies `v2.3.1` & Pure Chrome Runtime
-- [ ] **W3.1** Package `Selkies v2.3.1` (Rust single binary) under `systemd` hosting headless X11/Wayland bound strictly to `127.0.0.1` with master token auth and zero external streaming listeners.
-- [ ] **W3.2** Implement Outbound Node Agent (`services/node-agent/`, `systemd`): mTLS outer connection to `tag:controller`, `5s` lease renewal, `highest_seen_token` fencing validation, and zero inbound ports.
+- [ ] **W3.1** Package `Selkies v2.3.1` (Rust single binary) under `systemd` hosting headless X11 (XTEST) / Wayland (Smithay `wl_seat`) bound strictly to `127.0.0.1` with master token auth, zero `ydotool` dependency, and zero external streaming listeners.
+- [ ] **W3.2** Implement Outbound Node Agent (`services/node-agent/`, `systemd`): `role=worker` mTLS outbound connection to `tag:controller` (plus `127.0.0.1` loopback mode for `controller-local`), `5s` lease renewal, `highest_seen_token` fencing validation, and zero inbound ports.
 - [ ] **W3.3** Implement local modifier-key dead-man's timer (`2-5s` monotonic watchdog + depressed-key ledger) releasing all held modifiers on disconnect, lease expiry, timeout, or `SIGTERM`.
-- [ ] **W3.4** Implement normalized `(nx, ny)` Bezier pointer trajectories, randomized key-hold timing, and post-action on-demand single-frame capture via local Selkies Operator/Computer Use API (local WebP compression + single-frame upload).
+- [ ] **W3.4** Implement normalized `(nx, ny)` Bezier pointer trajectories, randomized key-hold timing via local `http://127.0.0.1:<port>/api/computer-use`, and post-action on-demand single-frame capture via local Selkies Operator API (local WebP compression + single-frame upload).
 - [ ] **W3.5** Configure pure `google-chrome-stable` launcher with persistent `/var/lib/cgc/chrome-profiles/<node-id>` decoupled from `/opt/cgc/releases/{slot-a,slot-b}` and automated CI/runtime assertion of zero CDP / zero `--enable-automation`.
 - [ ] **W3.6 (Wave 3 Exit Gate)** Run network/socket audit (`ss -tulnp`) confirming zero non-loopback listening ports on `tag:chrome-node`, zero continuous video encoding CPU/bandwidth when idle, and verified modifier release under simulated mid-hotkey disconnect.
 
@@ -30,7 +30,7 @@ Every wave below has hard verification gates. No task may be marked complete unt
 - [ ] **W4.2** Migrate and slim the plugin into `packages/dsh-plugin/`, stripping all legacy in-process fleet state, `Ntarasiuk/glass` adapters, and `ansible-flow-mcp` code; lock `"engines": { "node": "^24.22.3 || >=26.13.1", "dsh": ">=0.3.0-rc.4 <0.4.0-0" }` and `react: "^19.0.0"`.
 - [ ] **W4.3** Wire DSH `cordis.patch.yml` to the Control Plane's Streamable HTTP MCP Server (zero stdio fleet MCP; verify with `dsh web --dump-config`; apply `NO_PROXY` `[::1]` override if any Python MCP coexists).
 - [ ] **W4.4** Refactor `GroupControlWall` (`sidebar.panellist`) to consume Control Plane REST APIs and render static WebP `<img>` cards only (zero `<video>`, `<iframe>`, or live stream wake/release logic), enforcing explicit multi-node broadcast approval prompts.
-- [ ] **W4.5 (Wave 4 Exit Gate)** Execute end-to-end test: DSH AI prompt & UI click -> Control Plane -> 10+ Linux nodes -> post-action single WebP frame refresh, followed by forced `dsh web` restart proving zero fleet task disruption.
+- [ ] **W4.5 (Wave 4 Exit Gate)** Execute end-to-end test: DSH AI prompt & UI click -> Control Plane -> `controller-local` + 10+ remote Linux nodes -> post-action single WebP frame refresh, followed by forced `dsh web` restart proving zero fleet task disruption.
 
 ## Wave 5 — Lean Core Canary Lifecycle & Optional Enterprise Ops Pack
 - [ ] **W5.1** Implement Control-Plane-coordinated signed binary canary rollout (`Ring 0 -> Ring 1 -> Ring 2`) with A/B slot switching (`/opt/cgc/releases/{slot-a,slot-b}`) and automatic rollback on lease-health failure without touching Chrome profiles.
@@ -40,7 +40,7 @@ Every wave below has hard verification gates. No task may be marked complete unt
 
 ## Wave 6 — Scale Soak Test & Full-Stack Security Audit
 - [ ] **W6.1** Run 72-hour soak test across ≥50 Linux Chrome nodes measuring PostgreSQL queue latency, lease stability, Node Agent RSS, idle zero-stream bandwidth (`0 B/s` video), and on-demand WebP p95 turnaround.
-- [ ] **W6.2** Execute security review verifying Headscale `grants` isolation, mTLS cert rotation, DSH #16597 workspace boundary isolation, zero CDP flags, and append-only `audit_logs` completeness.
+- [ ] **W6.2** Execute security review verifying Headscale `grants` isolation, `role=worker` mTLS unidirectional RBAC, mTLS cert rotation, DSH #16597 workspace boundary isolation, zero CDP flags, and append-only `audit_logs` completeness.
 - [ ] **W6.3** Publish backend release artifacts (GHCR Control Plane container image + `linux/amd64`/`arm64` Node Agent static binaries with checksums) from the Monorepo.
 
 ## Wave 7 — npm Package Build, Compatibility Gate & Automated OIDC Publishing
