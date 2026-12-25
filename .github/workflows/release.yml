@@ -121,7 +121,7 @@ jobs:
       - name: Validate package with publint
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npx --yes publint --strict "$TARBALL"
+        run: npx --yes publint@0.3.25 --strict "$TARBALL"
 
       - name: Extract CHANGELOG.md section for version
         id: changelog
