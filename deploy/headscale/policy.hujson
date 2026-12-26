@@ -1,0 +1,36 @@
+// Headscale v0.29.x HuJSON access control policy (strict 4-tag Grants allowlist)
+// Reload after edits: docker exec cgc-headscale kill -HUP 1
+//
+// Security invariants:
+// - ZERO rules allowing tag:chrome-node -> tag:chrome-node
+// - ZERO rules allowing tag:operator -> tag:chrome-node
+// - ZERO wildcard destinations or ports
+{
+  "tagOwners": {
+    "tag:controller": ["admin@"],
+    "tag:chrome-node": ["admin@"],
+    "tag:operator": ["admin@"],
+    "tag:ops": ["admin@"],
+  },
+
+  "grants": [
+    // Control Plane mTLS/gRPC outbound gateway: chrome-node -> controller (TCP 8443)
+    {
+      "src": ["tag:chrome-node"],
+      "dst": ["tag:controller"],
+      "ip": ["tcp:8443"],
+    },
+    // Control Plane Web/API/MCP: operator -> controller (TCP 8080, 8443)
+    {
+      "src": ["tag:operator"],
+      "dst": ["tag:controller"],
+      "ip": ["tcp:8080", "tcp:8443"],
+    },
+    // Optional break-glass SSH: ops -> controller and chrome-node (TCP 22)
+    {
+      "src": ["tag:ops"],
+      "dst": ["tag:controller", "tag:chrome-node"],
+      "ip": ["tcp:22"],
+    },
+  ],
+}

@@ -1,0 +1,42 @@
+# Litestream v0.5.x configuration for continuous SQLite WAL replication
+# Supports AWS S3, Cloudflare R2, MinIO, Backblaze B2, and S3-compatible stores.
+# Note: v0.5.x uses singular `replica:` and duration units s/m/h only.
+
+logging:
+  level: info
+  type: json
+  stderr: false
+
+levels:
+  - interval: 30s
+  - interval: 5m
+  - interval: 1h
+
+snapshot:
+  interval: 24h
+  retention: 168h
+
+retention:
+  enabled: true
+
+l0-retention: 5m
+l0-retention-check-interval: 15s
+
+validation:
+  interval: 6h
+
+dbs:
+  - path: /var/lib/headscale/db.sqlite
+    monitor-interval: 1s
+    checkpoint-interval: 1m
+    busy-timeout: 5s
+    replica:
+      type: s3
+      bucket: ${LITESTREAM_S3_BUCKET}
+      path: ${LITESTREAM_S3_PATH:-headscale/db.sqlite}
+      endpoint: ${LITESTREAM_S3_ENDPOINT}
+      region: ${LITESTREAM_S3_REGION:-auto}
+      force-path-style: ${LITESTREAM_S3_FORCE_PATH_STYLE:-false}
+      sync-interval: 10s
+      sign-payload: true
+      require-content-md5: true

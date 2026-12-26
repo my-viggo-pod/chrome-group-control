@@ -1,0 +1,62 @@
+# Headscale v0.29.9 production configuration for cycliclab/chrome-group-control
+# NOTE: Do NOT place this control plane behind Cloudflare orange-cloud proxy.
+# Use DNS-only (grey cloud) with direct TLS termination (e.g., Caddy/Nginx/Traefik)
+# so TS2021 Noise upgrades and long-lived map-poll connections are not disrupted.
+
+server_url: https://headscale.example.com
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 127.0.0.1:9090
+
+# gRPC admin socket (CLI-only on local host)
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+
+# Trusted reverse-proxy CIDRs (set to your local reverse proxy IP/subnet only)
+trusted_proxies:
+  - 127.0.0.1/32
+
+# Noise protocol (TS2021) server identity key (auto-generated on first start)
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+# Tailnet IP address pool
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+
+# Custom-only DERP relays (embedded DERP disabled, default Tailscale map disabled)
+derp:
+  server:
+    enabled: false
+  urls: []
+  paths:
+    - /etc/headscale/derp-map.yaml
+
+# SQLite in WAL mode (shared with Litestream sidecar for continuous replication)
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+    wal_autocheckpoint: 1000
+
+# Strict file-based HuJSON grants policy
+policy:
+  mode: file
+  path: /etc/headscale/policy.hujson
+
+# DNS configuration (MagicDNS)
+dns:
+  magic_dns: true
+  base_domain: tailnet.internal
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 9.9.9.9
+
+log:
+  format: json
+  level: info
+
+ephemeral_node_inactivity_timeout: 30m

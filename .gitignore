@@ -10,3 +10,6 @@ __pycache__/
 *.pyc
 deploy/ansible/inventory.tailscale.yml
 config/cordis.patch.yml
+
+# Allow non-secret environment templates
+!**/.env.example

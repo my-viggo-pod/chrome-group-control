@@ -1,0 +1,19 @@
+[Unit]
+Description=Chrome Group Control Tailscale key-expiry check and re-authentication
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/cgc-node/mesh.env
+ExecStart=/usr/local/bin/enroll-tailscaled.sh --check-reauth
+User=root
+Group=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run /var/lib/tailscale
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=120

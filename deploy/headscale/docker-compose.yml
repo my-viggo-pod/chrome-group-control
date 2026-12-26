@@ -1,0 +1,69 @@
+name: chrome-group-control-headscale
+
+services:
+  headscale:
+    image: ghcr.io/juanfont/headscale:v0.29.9
+    container_name: cgc-headscale
+    command: serve
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/run/headscale:uid=65532,gid=65532,mode=0755
+    ports:
+      # Bind locally; terminate TLS at reverse proxy (no Cloudflare proxy).
+      - "127.0.0.1:8080:8080"
+      # Private Prometheus metrics endpoint (never expose publicly).
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./config.yaml:/etc/headscale/config.yaml:ro
+      - ./derp-map.yaml:/etc/headscale/derp-map.yaml:ro
+      - ./policy.hujson:/etc/headscale/policy.hujson:ro
+      - headscale-data:/var/lib/headscale
+    healthcheck:
+      # Distroless image (no shell). Use `headscale health` (not `debug health`).
+      test: ["CMD", "headscale", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  litestream:
+    image: litestream/litestream:0.5.17
+    container_name: cgc-headscale-litestream
+    command: ["replicate", "-config", "/etc/litestream.yml"]
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      headscale:
+        condition: service_healthy
+    environment:
+      LITESTREAM_S3_BUCKET: "${LITESTREAM_S3_BUCKET:?set LITESTREAM_S3_BUCKET}"
+      LITESTREAM_S3_PATH: "${LITESTREAM_S3_PATH:-headscale/db.sqlite}"
+      LITESTREAM_S3_ENDPOINT: "${LITESTREAM_S3_ENDPOINT:-}"
+      LITESTREAM_S3_REGION: "${LITESTREAM_S3_REGION:-auto}"
+      LITESTREAM_S3_FORCE_PATH_STYLE: "${LITESTREAM_S3_FORCE_PATH_STYLE:-false}"
+      LITESTREAM_ACCESS_KEY_ID: "${LITESTREAM_ACCESS_KEY_ID:?set LITESTREAM_ACCESS_KEY_ID}"
+      LITESTREAM_SECRET_ACCESS_KEY: "${LITESTREAM_SECRET_ACCESS_KEY:?set LITESTREAM_SECRET_ACCESS_KEY}"
+    volumes:
+      - ./litestream.yml:/etc/litestream.yml:ro
+      - headscale-data:/var/lib/headscale
+    healthcheck:
+      test: ["CMD", "litestream", "databases", "-config", "/etc/litestream.yml"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  headscale-data:
+    driver: local

@@ -1,0 +1,30 @@
+# Custom-only DERP relay map for Headscale v0.29.x (YAML format)
+# Headscale unmarshals .yaml/.yml DERP maps with lowercase field names.
+# Example public IPv4 addresses use RFC 5737 TEST-NET-3 documentation ranges.
+
+omitdefaultregions: true
+regions:
+  900:
+    regionid: 900
+    regioncode: cgc-primary
+    regionname: CGC Primary Relay
+    nodes:
+      - name: 900a
+        regionid: 900
+        hostname: derp1.example.com
+        ipv4: 203.0.113.10
+        derpport: 443
+        stunport: 3478
+        stunonly: false
+  901:
+    regionid: 901
+    regioncode: cgc-secondary
+    regionname: CGC Secondary Relay
+    nodes:
+      - name: 901a
+        regionid: 901
+        hostname: derp2.example.com
+        ipv4: 203.0.113.11
+        derpport: 443
+        stunport: 3478
+        stunonly: false
