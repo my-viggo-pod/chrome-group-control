@@ -11,7 +11,7 @@
 1. **核心状态与控制面彻底独立于 DSH**：集群节点注册表、应用层 `Lease` 租约、`SELECT ... FOR UPDATE SKIP LOCKED` 任务队列、单调递增 `fence_token BIGINT` 与审计日志，必须由独立的持久化控制面守护进程（Go/Rust + PostgreSQL，位于 `services/control-plane/`）托管在 7×24 云端服务器（`tag:controller`）。严禁将任何核心状态或凭据存放在 DeepSeek Harness 进程内存或本地 YAML 中。
 2. **DSH `0.3.0-rc.4` 严格降级为轻量化可插拔薄客户端**：
    - 锁定 `@deepseek-ai/dsh@0.3.0-rc.4` + Node.js `^24.22.3 || >=26.13.1` + Headless `dsh web`（由 `systemd` 守护并配置 RSS 内存水位轮转），禁止在生产环境使用 DSH Desktop 自动更新或升级至 `0.4.0-alpha.*`。
-   - 插件独立位于 `packages/dsh-plugin/`，对外发布为公共 npm 包 **`@my-viggo-pod/dsh-chrome-group-control`**（`< 500 KB`、零重型原生依赖、`engines.dsh: ">=0.3.0-rc.4 <0.4.0-0"`、`react: "^19.0.0"`）。用户仅需配置 `controlPlaneUrl` + `apiToken` 即可即插即用，卸载零残留。
+   - 插件独立位于 `packages/dsh-plugin/`，对外发布为公共 npm 包 **`@cycliclab/dsh-chrome-group-control`**（`< 500 KB`、零重型原生依赖、`engines.dsh: ">=0.3.0-rc.4 <0.4.0-0"`、`react: "^19.0.0"`）。用户仅需配置 `controlPlaneUrl` + `apiToken` 即可即插即用，卸载零残留。
    - 所有 AI 工具调用经由控制面独立 **Streamable HTTP MCP Server**，严禁使用易被强杀的 stdio MCP 承载群控任务。
 3. **彻底杜绝实时传输视频流，仅按需回传单帧 WebP**：
    - 节点侧 **Selkies (`v2.3.1`, MPL-2.0 Rust 单二进制)** 必须强制绑定 `127.0.0.1`，禁止向 Tailnet 或公网暴露任何 WebSocket/WebRTC 实时视频流端口。
@@ -25,7 +25,7 @@
 
 ## Monorepo 目录边界
 
-- `packages/dsh-plugin/`：唯一发布到 npm 的轻量化 DSH 插件包（`@my-viggo-pod/dsh-chrome-group-control`）。
+- `packages/dsh-plugin/`：唯一发布到 npm 的轻量化 DSH 插件包（`@cycliclab/dsh-chrome-group-control`）。
 - `services/control-plane/`：云端 7×24 控制面守护进程 + PostgreSQL 迁移（发布 GHCR 容器镜像与二进制）。
 - `services/node-agent/`：Linux Outbound Node Agent（发布 `linux/amd64`、`linux/arm64` 静态二进制）。
 - `contracts/`：单一事实来源的 OpenAPI / Protobuf / JSON Schema 契约。

@@ -40,4 +40,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforced zero-CDP Chrome launch flags and automated CI/Release scans blocking CDP flags, hardcoded Tailscale IPs, and secret tokens (PR #8, PR #12, PR #14).
 - Restricted `scripts/wave3/collector.py` default bind address to `127.0.0.1` and added `413 Payload Too Large` body-size enforcement.
 
-[0.1.0]: https://github.com/my-viggo-pod/chrome-group-control/releases/tag/v0.1.0
+[0.1.0]: https://github.com/cycliclab/chrome-group-control/releases/tag/v0.1.0

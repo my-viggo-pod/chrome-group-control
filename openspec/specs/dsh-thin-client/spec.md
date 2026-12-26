@@ -1,7 +1,7 @@
 # Specification: Thin DSH 0.3.0-rc.4 Operator & AI Client (`dsh-thin-client`)
 
 ## Purpose
-Define the strict architectural boundaries, version pinning, lightweight pluggable npm package contract (`@my-viggo-pod/dsh-chrome-group-control`), full UI configurability, operational guardrails, and zero-video-stream UI contract for the DeepSeek Harness (`@deepseek-ai/dsh@0.3.0-rc.4`) thin client plugin.
+Define the strict architectural boundaries, version pinning, lightweight pluggable npm package contract (`@cycliclab/dsh-chrome-group-control`), full UI configurability, operational guardrails, and zero-video-stream UI contract for the DeepSeek Harness (`@deepseek-ai/dsh@0.3.0-rc.4`) thin client plugin.
 
 ## Requirements
 
@@ -14,11 +14,11 @@ The DSH runtime MUST be pinned to exact `@deepseek-ai/dsh@0.3.0-rc.4` on Node.js
 - THEN `dsh-app-boot` MUST reject the incompatible host version instead of admitting `0.4.0-alpha.1` under `includePrerelease: true`.
 
 ### Requirement: Lightweight Pluggable Scoped npm Package Contract
-The DSH plugin SHALL live in `packages/dsh-plugin/` inside the Monorepo and publish to public npm as **`@my-viggo-pod/dsh-chrome-group-control`** (`"type": "module"`, `"publishConfig": { "access": "public", "provenance": true }`) with a strict `files` allowlist (`dist`, `cordis.patch.yml`, `config/cordis.patch.example.yml`, `README.md`, `README.zh-CN.md`, `LICENSE`, `CHANGELOG.md`), total unpacked tarball size under `500 KB`, zero native or backend binaries, and explicit `exports` (`.`, `./client`, `./shared`, `./package.json`) with `peerDependencies` pinned to `@deepseek-ai/cordis: "^4.2.0"` and `react: "^19.0.0"`.
+The DSH plugin SHALL live in `packages/dsh-plugin/` inside the Monorepo and publish to public npm as **`@cycliclab/dsh-chrome-group-control`** (`"type": "module"`, `"publishConfig": { "access": "public", "provenance": true }`) with a strict `files` allowlist (`dist`, `cordis.patch.yml`, `config/cordis.patch.example.yml`, `README.md`, `README.zh-CN.md`, `LICENSE`, `CHANGELOG.md`), total unpacked tarball size under `500 KB`, zero native or backend binaries, and explicit `exports` (`.`, `./client`, `./shared`, `./package.json`) with `peerDependencies` pinned to `@deepseek-ai/cordis: "^4.2.0"` and `react: "^19.0.0"`.
 
 #### Scenario: Clean npm Install and Uninstall Without Infrastructure Coupling
 - GIVEN a clean `@deepseek-ai/dsh@0.3.0-rc.4` Headless instance
-- WHEN an operator installs `@my-viggo-pod/dsh-chrome-group-control@<exact-version>` and configures only `controlPlaneUrl` and `apiToken`
+- WHEN an operator installs `@cycliclab/dsh-chrome-group-control@<exact-version>` and configures only `controlPlaneUrl` and `apiToken`
 - THEN `dsh web --dump-config` SHALL succeed with zero backend services bundled locally
 - AND running `dsh plugin remove` plus removing the `insert:` block in `cordis.patch.yml` SHALL leave zero residual state.
 

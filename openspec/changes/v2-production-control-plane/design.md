@@ -9,7 +9,7 @@
 ┌──────────────────────────────────────────────────────────────────────┐
 │  Cloud Control Server (7x24, tag:controller)                         │
 │  ├── DSH 0.3.0-rc.4 (Headless `dsh web`, systemd RSS watchdog)       │
-│  │     └── @my-viggo-pod/dsh-chrome-group-control (npm, < 500 KB)    │
+│  │     └── @cycliclab/dsh-chrome-group-control (npm, < 500 KB)       │
 │  │           ├── Native Settings (controlPlaneUrl, apiToken)         │
 │  │           └── GroupControlWall + Fleet/Node Config Panel          │
 │  ├── Independent Control Plane Daemon (Go / Rust, Docker Compose)    │
@@ -87,7 +87,7 @@ PostgreSQL is part of the lean core Docker Compose stack (`deploy/control-plane/
 ## 5. Layer 4 — Thin DSH `0.3.0-rc.4` Client, UI Config & Monorepo npm Package Boundary
 
 ### 5.1 Monorepo Directory Layout
-- `packages/dsh-plugin/` — **Only** directory published to npm as `@my-viggo-pod/dsh-chrome-group-control`.
+- `packages/dsh-plugin/` — **Only** directory published to npm as `@cycliclab/dsh-chrome-group-control`.
 - `services/control-plane/` — Go/Rust Control Plane daemon + PostgreSQL migrations.
 - `services/node-agent/` — Linux Outbound Node Agent (`linux/amd64`, `linux/arm64` static binaries).
 - `contracts/` — Single-source-of-truth OpenAPI / Protobuf / JSON Schema definitions.
@@ -97,8 +97,8 @@ PostgreSQL is part of the lean core Docker Compose stack (`deploy/control-plane/
 - **DSH `Settings -> Plugins` (`@deepseek-ai/schemastery`)**: Plugin connection settings (`controlPlaneUrl`, volatile `apiToken`, approval/timeout defaults).
 - **In-Wall Fleet & Node Config Panel (REST-backed)**: Edits controller metadata, worker nodes, per-node `chrome_profile_dir`, per-node `chrome_download_dir`, and optional `ansible_bin_path` directly in Control Plane PostgreSQL—working seamlessly even from non-loopback browser origins where DSH hides native plugin settings (#9103).
 
-### 5.3 npm Package Specification (`@my-viggo-pod/dsh-chrome-group-control`)
-- `"name": "@my-viggo-pod/dsh-chrome-group-control"`, `"type": "module"`, `"publishConfig": { "access": "public", "provenance": true }`, `< 500 KB` budget.
+### 5.3 npm Package Specification (`@cycliclab/dsh-chrome-group-control`)
+- `"name": "@cycliclab/dsh-chrome-group-control"`, `"type": "module"`, `"publishConfig": { "access": "public", "provenance": true }`, `< 500 KB` budget.
 - `"engines"`: `{ "node": "^24.22.3 || >=26.13.1", "dsh": ">=0.3.0-rc.4 <0.4.0-0" }`; `"peerDependencies"`: `{ "@deepseek-ai/cordis": "^4.2.0", "react": "^19.0.0" }`.
 - `"exports"`: `.`, `./client`, `./shared`, `./package.json`; strict `"files"` allowlist; `X-CGC-Protocol-Version` header negotiation.
 

@@ -20,4 +20,4 @@ For 100-500+ node fleets or regulated environments, the repository SHALL provide
 - GIVEN an enterprise deployment has enabled `deploy/optional-ops/` with Teleport under `tag:ops`
 - WHEN an authorized engineer initiates a break-glass SSH session to a `tag:chrome-node` host
 - THEN Teleport SHALL issue a time-bounded certificate, record the full terminal session and audit metadata, and expire access automatically upon session end
-- AND disabling `deploy/optional-ops/` SHALL have zero impact on the core Control Plane, Node Agents, or `@my-viggo-pod/dsh-chrome-group-control` npm plugin.
+- AND disabling `deploy/optional-ops/` SHALL have zero impact on the core Control Plane, Node Agents, or `@cycliclab/dsh-chrome-group-control` npm plugin.
