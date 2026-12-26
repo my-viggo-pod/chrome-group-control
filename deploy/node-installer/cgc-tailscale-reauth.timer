@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Chrome Group Control Tailscale re-authentication check every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=120
+Persistent=true
+Unit=cgc-tailscale-reauth.service
+
+[Install]
+WantedBy=timers.target

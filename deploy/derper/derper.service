@@ -1,0 +1,59 @@
+[Unit]
+Description=Tailscale Standalone DERP Relay (cycliclab/chrome-group-control)
+Documentation=https://tailscale.com/docs/reference/derp-servers
+Documentation=https://headscale.net/stable/ref/derp/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=derper
+Group=derper
+
+EnvironmentFile=/etc/cgc-derper/derper.env
+
+StateDirectory=derper
+StateDirectoryMode=0750
+
+# Note: -c is mandatory when running derper as a non-root user.
+# Note: -verify-client-url-fail-open=false enforces fail-closed admission checks.
+# Note: Do NOT pass -verify-clients alongside -verify-client-url (mutually exclusive).
+ExecStart=/usr/local/bin/derper \
+  -a=:443 \
+  -http-port=80 \
+  -stun=true \
+  -stun-port=${DERP_STUN_PORT} \
+  -hostname=${DERP_HOSTNAME} \
+  -certmode=${DERP_CERT_MODE} \
+  -certdir=${DERP_CERT_DIR} \
+  -c=${DERP_CONFIG_PATH} \
+  -verify-client-url=${HEADSCALE_VERIFY_URL} \
+  -verify-client-url-fail-open=false \
+  -home=blank
+
+Restart=always
+RestartSec=5s
+LimitNOFILE=65536
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/derper
+
+[Install]
+WantedBy=multi-user.target

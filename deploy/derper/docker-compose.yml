@@ -1,0 +1,63 @@
+# Standalone Tailscale DERP relay (Region 900 derp1 / Region 901 derp2)
+# Headscale v0.29.x client verification (fail-closed)
+#
+# Deployment notes:
+# - Point DNS A/AAAA for ${DERP_HOSTNAME} directly to this host (DNS-only / gray cloud).
+#   Do NOT route through Cloudflare Proxy, Cloudflare Tunnel, or any HTTP CDN.
+
+services:
+  derper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        GO_VERSION: "${GO_VERSION:-1.27.5}"
+        TAILSCALE_VERSION: "${TAILSCALE_VERSION:-v1.106.7}"
+    image: "cgc-derper:${TAILSCALE_VERSION:-v1.106.7}"
+    container_name: "cgc-derper-${DERP_REGION_ID:-900}"
+    restart: unless-stopped
+    ports:
+      - "443:443/tcp"
+      - "80:80/tcp"
+      - "${DERP_STUN_PORT:-3478}:${DERP_STUN_PORT:-3478}/udp"
+    command:
+      - "-a=:443"
+      - "-http-port=80"
+      - "-stun=true"
+      - "-stun-port=${DERP_STUN_PORT:-3478}"
+      - "-hostname=${DERP_HOSTNAME:?DERP_HOSTNAME must be set in .env}"
+      - "-certmode=${DERP_CERT_MODE:-letsencrypt}"
+      - "-certdir=${DERP_CERT_DIR:-/var/lib/derper/certs}"
+      - "-c=${DERP_CONFIG_PATH:-/var/lib/derper/derper.key}"
+      - "-verify-client-url=${HEADSCALE_VERIFY_URL:?HEADSCALE_VERIFY_URL must be set in .env}"
+      - "-verify-client-url-fail-open=false"
+      - "-home=blank"
+    volumes:
+      - "derper-data:/var/lib/derper"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=16m,noexec,nosuid,nodev"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - "no-new-privileges:true"
+    labels:
+      com.cycliclab.service: "derper"
+      com.cycliclab.region-id: "${DERP_REGION_ID:-900}"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/generate_204"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  derper-data:
+    driver: local
